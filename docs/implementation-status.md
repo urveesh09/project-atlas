@@ -34,6 +34,25 @@ Unchanged since 2026-10-11:
 
 Agents: read [AGENTS.md](../AGENTS.md).
 
+### First-run clarity (2026-12-02)
+
+- [ADR-109](adr/ADR-109-first-run-clarity.md), 2026-12-02: changes from the product audit.
+  - *Where to look first* opens the overview; coverage statistics follow the findings.
+  - Overlay and count notes are written in plain words, with the exact policy one click
+    away.
+  - The dependency-direction choice moved under the city; legends say "no data".
+  - The header keeps one row on desktops and phones.
+  - A first demo visit starts with the tree hidden, and the evidence stays beside the city
+    from 1100 px wide.
+  - The own-repository guide has a from-source route.
+  - No analyzer, schema or baseline change.
+
+  Evidence (2026-12-02, Windows, Node 24.22.1):
+  - `pnpm verify` with browser tests: 100 files, 1,136 tests passed, 95 skipped;
+  - viewer journeys 64/64 in Chromium, Firefox and WebKit;
+  - demo-site check clean;
+  - local demo screenshots at 1440×900, 1280×860 and 390×844 with no console errors.
+
 ### City realism pass (2026-11-12)
 
 - [ADR-107](adr/ADR-107-menus-tooltips-cars-surfaces.md), 2026-11-24: Radix city menus and

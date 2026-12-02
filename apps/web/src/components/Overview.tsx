@@ -34,6 +34,38 @@ export function Overview() {
     .sort((a, b) => b.value - a.value)
     .slice(0, 8);
 
+  // At most one pointer per question, each naming its evidence in plain words (ADR-109).
+  const leads: { key: string; id: string; path: string; kind: string; why: string }[] = [];
+  const topCandidate = candidates[0];
+  if (topCandidate)
+    leads.push({
+      key: 'hotspot',
+      id: topCandidate.id,
+      path: topCandidate.path,
+      kind: dataset.hotspotAvailable ? 'Riskiest to change' : 'Needs most attention',
+      why: dataset.hotspotAvailable
+        ? 'Complex, widely used and often changed compared with the other source files.'
+        : 'Complex and widely used compared with the other source files; history was not analyzed.',
+    });
+  const topUsed = mostUsed.find((f) => f.node.id !== topCandidate?.id);
+  if (topUsed)
+    leads.push({
+      key: 'used',
+      id: topUsed.node.id,
+      path: model.pathOf(topUsed.node.id),
+      kind: 'Most depended on',
+      why: `${formatNumber(topUsed.metric.fanIn)} files import it directly, so a change here reaches them all.`,
+    });
+  const topFinding = model.diagnostics.find((d) => d.subjectIds[0] && !leads.some((l) => l.id === d.subjectIds[0]));
+  if (topFinding)
+    leads.push({
+      key: 'finding',
+      id: topFinding.subjectIds[0]!,
+      path: model.pathOf(topFinding.subjectIds[0]!),
+      kind: model.ruleTitle(topFinding),
+      why: `The first of ${formatNumber(model.diagnostics.length)} findings below, each with its rule and evidence.`,
+    });
+
   return (
     <article className="overview" aria-labelledby="overview-title">
       <header className="overview-header">
@@ -47,48 +79,31 @@ export function Overview() {
         </p>
       </header>
 
-      <div className="cards">
-        <Section title="Files" count={c.discoveredFiles} description="Every committed entry is included, excluded or omitted, never silently dropped.">
-          <StackBar
-            label={`${c.parsedFiles} parsed, ${c.parseFailedFiles} failed, ${c.opaqueFiles} other included, ${c.excludedFiles} excluded, ${c.omittedFiles} omitted`}
-            segments={[
-              { value: c.parsedFiles, className: 'seg-parsed', name: 'parsed' },
-              { value: c.parseFailedFiles, className: 'seg-warn', name: 'failed' },
-              { value: c.opaqueFiles, className: 'seg-other', name: 'other' },
-              { value: c.excludedFiles, className: 'seg-excluded', name: 'excluded' },
-              { value: c.omittedFiles, className: 'seg-warn', name: 'omitted' },
-            ]}
-          />
-          <dl className="facts">
-            <div><dt>Parsed {labels.code}</dt><dd>{formatNumber(c.parsedFiles)}</dd></div>
-            <div><dt>Parse failed</dt><dd>{formatNumber(c.parseFailedFiles)}</dd></div>
-            <div><dt>Other included</dt><dd>{formatNumber(c.opaqueFiles)}</dd></div>
-            <div><dt>Excluded</dt><dd>{formatNumber(c.excludedFiles)}</dd></div>
-            <div><dt>Omitted by limits</dt><dd>{formatNumber(c.omittedFiles)}</dd></div>
-          </dl>
-        </Section>
+      {/* The first screen answers "where should I look?" before the coverage statistics (ADR-109). */}
+      {leads.length > 0 && (
+        <section className="look-first" aria-labelledby="look-first-title">
+          <h3 id="look-first-title" className="section-title">
+            Where to look first
+          </h3>
+          <ol className="look-first-list">
+            {leads.map((lead) => (
+              <li key={lead.key}>
+                <button type="button" className="look-first-item" onClick={() => select(lead.id)}>
+                  <span className="look-first-kind">{lead.kind}</span>
+                  {/* The file name leads; its folder follows, so a narrow panel never splits the name. */}
+                  <span className="look-first-path">
+                    <span className="look-first-name">{lead.path.split('/').at(-1)}</span>
+                    {lead.path.includes('/') && <span className="look-first-dir"> in {lead.path.slice(0, lead.path.lastIndexOf('/'))}</span>}
+                  </span>
+                  <span className="look-first-why">{lead.why}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
-        <Section title="Imports" count={c.observedImports} description="Static import statements and how each resolved.">
-          <StackBar
-            label={`${c.internalResolved} internal, ${c.externalResolved + c.builtinResolved} packages and built-ins, ${c.unresolved} unresolved, ${c.unsupported + c.excludedTargets} unsupported or excluded`}
-            segments={[
-              { value: c.internalResolved, className: 'seg-parsed', name: 'internal' },
-              { value: c.externalResolved + c.builtinResolved, className: 'seg-other', name: 'external' },
-              { value: c.unresolved, className: 'seg-warn', name: 'unresolved' },
-              { value: c.unsupported + c.excludedTargets, className: 'seg-excluded', name: 'unsupported' },
-            ]}
-          />
-          <dl className="facts">
-            <div><dt>Internal</dt><dd>{formatNumber(c.internalResolved)}</dd></div>
-            <div><dt>{labels.packages}</dt><dd>{formatNumber(c.externalResolved)}</dd></div>
-            <div><dt>{labels.builtins}</dt><dd>{formatNumber(c.builtinResolved)}</dd></div>
-            <div><dt>Unresolved</dt><dd>{formatNumber(c.unresolved)}</dd></div>
-            <div><dt>Unsupported / excluded</dt><dd>{formatNumber(c.unsupported + c.excludedTargets)}</dd></div>
-          </dl>
-        </Section>
-      </div>
-
-      <Section title="Findings" count={model.diagnostics.length} description="Built-in, repository-relative heuristics with evidence. Candidates for inspection, not verdicts.">
+      <Section title="Findings" count={model.diagnostics.length} description="Places worth a look, each with the rule and the evidence that triggered it. Starting points, not verdicts.">
         {/* Five first, then twenty at a time: the count above is the total, and every finding
             is reachable (ADR-058). The list used to stop at twenty without saying so. */}
         <Paged
@@ -123,6 +138,47 @@ export function Overview() {
           }
         >
           <LeaderTable rows={candidates} unit="score" onSelect={select} />
+        </Section>
+      </div>
+
+      <div className="cards">
+        <Section title="Files" count={c.discoveredFiles} description="Every committed file is counted: analyzed, shown without analysis, excluded or left out by limits.">
+          <StackBar
+            label={`${c.parsedFiles} parsed, ${c.parseFailedFiles} failed, ${c.opaqueFiles} other included, ${c.excludedFiles} excluded, ${c.omittedFiles} omitted`}
+            segments={[
+              { value: c.parsedFiles, className: 'seg-parsed', name: 'parsed' },
+              { value: c.parseFailedFiles, className: 'seg-warn', name: 'failed' },
+              { value: c.opaqueFiles, className: 'seg-other', name: 'other' },
+              { value: c.excludedFiles, className: 'seg-excluded', name: 'excluded' },
+              { value: c.omittedFiles, className: 'seg-warn', name: 'omitted' },
+            ]}
+          />
+          <dl className="facts">
+            <div><dt>Parsed {labels.code}</dt><dd>{formatNumber(c.parsedFiles)}</dd></div>
+            <div><dt>Parse failed</dt><dd>{formatNumber(c.parseFailedFiles)}</dd></div>
+            <div><dt>Other included</dt><dd>{formatNumber(c.opaqueFiles)}</dd></div>
+            <div><dt>Excluded</dt><dd>{formatNumber(c.excludedFiles)}</dd></div>
+            <div><dt>Omitted by limits</dt><dd>{formatNumber(c.omittedFiles)}</dd></div>
+          </dl>
+        </Section>
+
+        <Section title="Imports" count={c.observedImports} description="Import statements in the code, and what each one points to.">
+          <StackBar
+            label={`${c.internalResolved} internal, ${c.externalResolved + c.builtinResolved} packages and built-ins, ${c.unresolved} unresolved, ${c.unsupported + c.excludedTargets} unsupported or excluded`}
+            segments={[
+              { value: c.internalResolved, className: 'seg-parsed', name: 'internal' },
+              { value: c.externalResolved + c.builtinResolved, className: 'seg-other', name: 'external' },
+              { value: c.unresolved, className: 'seg-warn', name: 'unresolved' },
+              { value: c.unsupported + c.excludedTargets, className: 'seg-excluded', name: 'unsupported' },
+            ]}
+          />
+          <dl className="facts">
+            <div><dt>Internal</dt><dd>{formatNumber(c.internalResolved)}</dd></div>
+            <div><dt>{labels.packages}</dt><dd>{formatNumber(c.externalResolved)}</dd></div>
+            <div><dt>{labels.builtins}</dt><dd>{formatNumber(c.builtinResolved)}</dd></div>
+            <div><dt>Unresolved</dt><dd>{formatNumber(c.unresolved)}</dd></div>
+            <div><dt>Unsupported / excluded</dt><dd>{formatNumber(c.unsupported + c.excludedTargets)}</dd></div>
+          </dl>
         </Section>
       </div>
 

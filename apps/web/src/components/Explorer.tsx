@@ -48,12 +48,14 @@ function ExplorerShell({ onOpenOther, hosted = null, root }: ExplorerProps & { r
   const architecture = useArchitectureReview();
   const searchRef = useRef<HTMLInputElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  // Hiding the tree is a per-viewer layout preference, like the city style.
+  // Hiding the tree is a per-viewer layout preference, like the city style. A first demo
+  // visit starts without it, so the city and where to look first get the room (ADR-109).
   const [treeHidden, setTreeHidden] = useState(() => {
     try {
-      return localStorage.getItem('atlas.treeHidden') === '1';
+      const stored = localStorage.getItem('atlas.treeHidden');
+      return stored === null ? DEMO : stored === '1';
     } catch {
-      return false;
+      return DEMO;
     }
   });
   const toggleTree = () => {
@@ -136,7 +138,7 @@ function ExplorerShell({ onOpenOther, hosted = null, root }: ExplorerProps & { r
           </Tip>
           <Tip label="Architecture review" onlyIfLabelHidden>
             <button id="architecture-review-toggle" type="button" className="button ghost architecture-toggle" aria-label="Architecture review" aria-controls={architecture.open ? 'architecture-review-panel' : undefined} aria-expanded={architecture.open} onClick={() => architecture.setOpen(!architecture.open)}>
-              <Icon name="file" /><span className="action-label">Architecture review</span>
+              <Icon name="layers" /><span className="action-label">Architecture review</span>
             </button>
           </Tip>
           {/* On narrow desktops these two show only their icon; the name stays for assistive
@@ -163,10 +165,12 @@ function ExplorerShell({ onOpenOther, hosted = null, root }: ExplorerProps & { r
           {hosted ? (
             <ResultActions analysisId={hosted.analysisId} expiresAt={hosted.expiresAt} />
           ) : (
-            <button type="button" className="button ghost" onClick={onOpenOther}>
-              <Icon name="folder" />
-              Open artifact…
-            </button>
+            <Tip label="Open artifact…" onlyIfLabelHidden>
+              <button type="button" className="button ghost" onClick={onOpenOther}>
+                <Icon name="folder" />
+                <span className="phone-label">Open artifact…</span>
+              </button>
+            </Tip>
           )}
         </div>
       </header>
