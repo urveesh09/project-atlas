@@ -32,7 +32,12 @@ node --version   # v24.22.1 or newer 24.x
 git --version    # 2.38 or newer
 ```
 
-## 2. Download ATLAS
+## 2. Get ATLAS
+
+There are two ways. Use **2a** when the [releases page](https://github.com/urveesh09/project-atlas/releases)
+lists an `atlas-cli-<version>.tar.gz` archive. Until the first public release, use **2b**.
+
+### 2a. Download a release
 
 Open the [latest release](https://github.com/urveesh09/project-atlas/releases) and download:
 - `atlas-cli-<version>.tar.gz`;
@@ -54,6 +59,22 @@ Each release also carries a build-provenance attestation. To check that GitHub A
 built the archive from this repository, run
 `gh attestation verify atlas-cli-<version>.tar.gz --repo urveesh09/project-atlas`.
 
+### 2b. Run it from source
+
+This needs pnpm 10.34.6 as well (`corepack enable` provides it) and about five minutes
+to build:
+
+```sh
+git clone https://github.com/urveesh09/project-atlas.git atlas
+cd atlas
+corepack enable                  # or: npm install -g pnpm@10.34.6
+pnpm install --frozen-lockfile
+pnpm build && pnpm build:web
+pnpm atlas doctor                # checks Node, Git and that analysis stays offline
+```
+
+In step 3, write `pnpm atlas` wherever the commands say `node bin/atlas.js`.
+
 ## 3. Analyze and open
 
 ```sh
@@ -72,7 +93,7 @@ and `--snapshots 6` samples fewer points in history. The [CLI reference](../cont
 
 - **Where does a change belong?** Search for a file or declaration (`/`). Read its
   package, its folder trail and its neighbours.
-- **What depends on this file?** Select it and choose *Imports and consumers*. Arrows
+- **What depends on this file?** Select it and set *Dependency lines* under the city to *Both directions*. Arrows
   point to imported files; the inspector lists every import statement with its line.
 - **Where is the risk?** Use the *Hotspot* lens. It combines complexity, fan-in and
   recent change, and every factor is listed beside the score. It points at candidates

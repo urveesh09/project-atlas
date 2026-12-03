@@ -662,6 +662,8 @@ describe.runIf(browserAvailable && viewerBuilt)('guided start and workspace', ()
     await expect.poll(() => page.locator('#inspector-title').innerText()).toBe(named);
     expect(await page.locator('[role="tab"][aria-selected="true"]').innerText()).toBe('Dependencies');
     expect(await valueOf(page.getByRole('combobox', { name: 'Dependencies', exact: true }))).toBe('both');
+    expect(await page.locator('.count-summary').innerText()).toMatch(/^Imports \d+ files? in this repository\. Used by \d+ files?\.$/);
+    await page.getByText('How these are counted', { exact: true }).click();
     const note = await page.locator('.count-note').innerText();
     expect(note).toMatch(/internal import statements? reach \d+ files?/);
     expect(note).toContain('type-only included');

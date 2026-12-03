@@ -637,19 +637,6 @@ export function City() {
             ]}
           />
         </label>
-        <label>
-          Dependencies
-          <Select
-            aria-label="Dependencies"
-            value={state.direction}
-            onValueChange={(direction) => dispatch({ type: 'edges', direction: direction as typeof state.direction })}
-            choices={[
-              { value: 'outgoing', label: 'Imports → targets' },
-              { value: 'incoming', label: 'Consumers → selected file' },
-              { value: 'both', label: 'Imports and consumers' },
-            ]}
-          />
-        </label>
 
         {state.mode === '3d' && (
           <label>
@@ -734,7 +721,7 @@ export function City() {
             {CHANGE_BANDS.map((band) => (
               <span key={band}>
                 <i style={{ background: CHANGE_COLORS[band] }} aria-hidden="true" />
-                {band === 'unknown' ? '× unknown' : changeBandLabel(band, paint.metric)}
+                {band === 'unknown' ? '× no data' : changeBandLabel(band, paint.metric)}
                 <span className="legend-count">{paint.counts[band].toLocaleString('en-US')}</span>
               </span>
             ))}
@@ -752,13 +739,13 @@ export function City() {
               </span>
             ))}
             <span>
-              × unknown{bands && <span className="legend-count">{bands.unknown.toLocaleString('en-US')}</span>}
+              × no data{bands && <span className="legend-count">{bands.unknown.toLocaleString('en-US')}</span>}
             </span>
           </>
         )}
         {paint ? (
           <span className="legend-note">
-            Each building of snapshot {state.compare!.b + 1} is coloured by how its {CHANGE_LABEL[paint.metric].toLowerCase()} changed since snapshot {state.compare!.a + 1}: blue = less, orange = more. A value unknown on either side stays unknown.
+            Blue = less {CHANGE_LABEL[paint.metric].toLowerCase()} than in snapshot {state.compare!.a + 1}, orange = more. × no data: the value is unknown in either snapshot, for example in files ATLAS does not parse, so it is never shown as unchanged.
           </span>
         ) : (
           LENS_NOTE[state.lens] && <span className="legend-note">{LENS_NOTE[state.lens]}</span>
@@ -995,6 +982,19 @@ export function City() {
       {state.mode !== 'packages' && (
         <>
       <div className="city-overlay-controls">
+        <label>
+          Dependency lines
+          <Select
+            aria-label="Dependencies"
+            value={state.direction}
+            onValueChange={(direction) => dispatch({ type: 'edges', direction: direction as typeof state.direction })}
+            choices={[
+              { value: 'outgoing', label: 'What the selection imports' },
+              { value: 'incoming', label: 'What imports the selection' },
+              { value: 'both', label: 'Both directions' },
+            ]}
+          />
+        </label>
         <label className="city-check">
           <input
             type="checkbox"
@@ -1017,12 +1017,24 @@ export function City() {
         data-overlay-count
         data-overlay-ready={overlayReady && overlay.key === currentOverlayKey}
       >
-        Overlay: {overlay.arcs.length} of {overlay.total} relationships drawn (one per connected pair and kind, never one per
-        import statement); {overlay.omitted} omitted ({overlay.unplaced}{' '}
-        without visible plots/terminals). Arrows point to imported targets; a ring and a name mark each connected file: → it is imported by the
-        selection, ← it imports the selection. Colours: value imports blue solid, type purple, dynamic amber,
-        resource green. {overlay.policy}.
+        {overlay.total === 0 ? (
+          <>Overlay: no dependency lines. Select a file to draw what it imports and what imports it. {overlay.policy}.</>
+        ) : (
+          <>
+            Overlay: {overlay.arcs.length} of {overlay.total} dependency lines drawn
+            {overlay.omitted ? `; ${overlay.omitted} not drawn` : ''}. {overlay.policy}.
+          </>
+        )}
       </p>
+      <details className="city-overlay-about">
+        <summary>What the lines mean</summary>
+        <p className="city-note">
+          One line per connected pair of files and kind of import, never one per import statement.
+          {overlay.omitted ? ` ${overlay.omitted} not drawn, ${overlay.unplaced} of them because a file has no visible plot.` : ''} Arrows
+          point to the imported file; a ring and a name mark each connected file: → it is imported by the selection, ← it
+          imports the selection. Colours: value imports blue solid, type-only purple, dynamic amber, resources green.
+        </p>
+      </details>
       {!!edges.length && (
         <details className="city-details">
           <summary>Overlay relationships ({edges.length}) · pin an omitted edge</summary>
