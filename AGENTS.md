@@ -193,7 +193,8 @@ must be green before a change counts as verified.
   ADR-111 adds landmarks modelled in Sculta (`scripts/city-models`): a GPL build tool that must
   never ship or become a dependency. `city/scatter.ts` draws only the trees and landmarks on
   screen, near ones in full.
-  Allocate ADR-112 next.
+  ADR-112 moves every image to Node 24.24.0, glibc 2.41-12+deb13u6 and OpenSSL 3.5.10.
+  Allocate ADR-113 next.
 - Commit messages explain why. Never skip hooks.
 
 ## 6. Known pitfalls
