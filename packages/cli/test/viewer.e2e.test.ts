@@ -577,6 +577,51 @@ describe.runIf(browserAvailable && viewerBuilt)('production miniature city', () 
       if (await detail.getAttribute('open') !== null) await detail.locator('summary').click();
     }
   });
+  it('leaves no key listener on the document when the city closes', async () => {
+    // One left behind keeps the closed city, some 17 MB, in memory for as long as the page is open.
+    const view = page.getByLabel('View', { exact: true });
+    await chooseOption(view, 'map');
+    await page.waitForFunction(() => !window.__atlasCity);
+    await page.evaluate(() => {
+      const { addEventListener: add, removeEventListener: remove } = document;
+      const live = new Set<unknown>();
+      document.addEventListener = function (this: Document, ...args: Parameters<typeof add>) {
+        const [type, listener, options] = args;
+        if (type === 'keydown') {
+          live.add(listener);
+          // An abort signal removes a listener too, without a call to `removeEventListener`.
+          if (typeof options === 'object') options.signal?.addEventListener('abort', () => live.delete(listener));
+        }
+        add.apply(this, args);
+      } as typeof add;
+      document.removeEventListener = function (this: Document, ...args: Parameters<typeof remove>) {
+        if (args[0] === 'keydown') live.delete(args[1]);
+        remove.apply(this, args);
+      } as typeof remove;
+      Object.assign(window, {
+        __keyListeners: () => live.size,
+        __restoreListeners: () => Object.assign(document, { addEventListener: add, removeEventListener: remove }),
+      });
+    });
+    const listeners = () => page.evaluate(() => (window as unknown as { __keyListeners: () => number }).__keyListeners());
+    const open = async () => {
+      await chooseOption(view, '3d');
+      await page.waitForFunction(() => window.__atlasCity !== undefined && window.__atlasCity.stats().drawCalls > 0);
+      return listeners();
+    };
+    const close = async () => {
+      await chooseOption(view, 'map');
+      await page.waitForFunction(() => !window.__atlasCity);
+      return listeners();
+    };
+    // The page may swap listeners of its own once, so compare one round with the next.
+    await open();
+    const closed = await close();
+    expect(await open()).toBeGreaterThan(closed);
+    expect(await close()).toBe(closed);
+    await page.evaluate(() => (window as unknown as { __restoreListeners: () => void }).__restoreListeners());
+    await open();
+  });
   it('exports a bounded PNG and provenance without WebGL dependency', async () => {
     await chooseOption(page.getByLabel('View', { exact: true }), 'map');
     await page.waitForSelector('[data-city-renderer="map"]');

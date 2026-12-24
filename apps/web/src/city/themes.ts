@@ -110,6 +110,11 @@ export interface ThemeSpec {
   sourceRoof: 'lantern' | 'pavilion' | 'spire';
   /** The boats around the island. */
   boat: 'sloop' | 'junk' | 'cog';
+  /**
+   * Landmarks on open ground (ADR-111), by the names in `landmarks/catalog.ts`: one `hero` in
+   * the largest park, `park` and `plaza` pieces taken in turn, and a pair beside each gate.
+   */
+  landmarks: { hero: string; park: readonly string[]; plaza: readonly string[]; gate: string | null };
   platform: string;
   terminal: { pier: string; shed: string; roof: string; style: CityTheme };
   /** Sky dome, sea and the distant scenery around the island. */
@@ -274,6 +279,7 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
     roofs: { source: '#5e6971', test: '#456471', other: '#5e6971' },
     sourceRoof: 'lantern',
     boat: 'sloop',
+    landmarks: { hero: 'ferris-wheel', park: ['glasshouse', 'fountain', 'sculpture', 'cafe'], plaza: ['fountain', 'cafe', 'sculpture'], gate: null },
     platform: '#d9d4c6',
     terminal: { pier: '#8c7660', shed: '#c3b49a', roof: '#687e85', style: 'modern' },
     sky: { zenith: '#6f9cd0', horizon: '#e4edf1', haze: '#dbe5ea', sun: '#fff3d6', deep: '#2f6d8c', shallow: '#4fb3b2' },
@@ -360,6 +366,7 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
     roofs: { source: '#4a3c37', test: '#3e5a55', other: '#4a3c37' },
     sourceRoof: 'pavilion',
     boat: 'junk',
+    landmarks: { hero: 'dragon-pillar', park: ['bell-pavilion', 'moon-gate', 'incense-burner'], plaza: ['incense-burner', 'bell-pavilion'], gate: 'guardian-lion' },
     platform: '#ebe6da',
     terminal: { pier: '#7d6450', shed: '#a8584a', roof: '#4a3c37', style: 'eastern' },
     sky: { zenith: '#86aebf', horizon: '#f1e7d4', haze: '#e7e2d6', sun: '#ffe6b5', deep: '#2f7a72', shallow: '#68c2a8' },
@@ -461,6 +468,7 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
     roofs: { source: '#4d5967', test: '#3f5a6a', other: '#4d5967' },
     sourceRoof: 'spire',
     boat: 'cog',
+    landmarks: { hero: 'dragon-roost', park: ['windmill', 'fountain', 'ruin', 'well'], plaza: ['market-stall', 'fountain', 'well'], gate: null },
     platform: '#c9c0ae',
     terminal: { pier: '#7d6450', shed: '#a88a66', roof: '#4d5967', style: 'western' },
     sky: { zenith: '#5f86c0', horizon: '#f2e3c8', haze: '#e4dccb', sun: '#ffdf9f', deep: '#24587a', shallow: '#4f9db0' },

@@ -190,7 +190,10 @@ must be green before a change counts as verified.
   ADR-109 reorders the first screen around *Where to look first*. ADR-110 remodels the city:
   build new shapes with the `Sculpt` kit (`city/sculpt.ts`), keep a part's fine and light
   models to one outline (`parts.ts`), and let a roof cover the wall top or stand inside it.
-  Allocate ADR-111 next.
+  ADR-111 adds landmarks modelled in Sculta (`scripts/city-models`): a GPL build tool that must
+  never ship or become a dependency. `city/scatter.ts` draws only the trees and landmarks on
+  screen, near ones in full.
+  Allocate ADR-112 next.
 - Commit messages explain why. Never skip hooks.
 
 ## 6. Known pitfalls

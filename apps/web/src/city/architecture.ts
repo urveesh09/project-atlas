@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seedFromId, xorshift32, type CityBuilding, type CityData } from '@atlas/layout';
+import { landmarkExtents } from './landmarks';
 import { outline } from './sculpt';
 import { THEMES, WINDOW_CELL, type Archetype, type CityTheme, type Tier, type TreeKind } from './themes';
 import { ROOM_CN, ROOM_GRID } from './walls';
@@ -712,7 +713,14 @@ export interface Circuit {
   speed: number;
   tint: number;
 }
+/** A landmark by its catalog name (ADR-111). */
+export interface Landmark extends Placed {
+  name: string;
+  scale: number;
+}
 export interface Decor {
+  /** Fountains, pavilions, statues and stalls in parks, on plazas and beside gates. */
+  landmarks: Landmark[];
   /** Footpaths across parks and the paved rims of park ponds. */
   paths: Lawn[];
   /** Still pools at the clearings of large parks. */
@@ -726,6 +734,8 @@ export interface Decor {
   lawns: Lawn[];
   /** Parkland on the open ground the packer left between districts. */
   parks: Lawn[];
+  /** The beds of the gardens on open paving inside districts. */
+  gardens: Lawn[];
   vehicles: Vehicle[];
   lamps: Placed[];
   walls: WallSegment[];
@@ -772,7 +782,7 @@ export const MAX_WALLED_PACKAGES = 48;
  */
 export function cityDecor(city: CityData, theme: CityTheme = 'modern'): Decor {
   const spec = THEMES[theme];
-  const decor: Decor = { paths: [], pools: [], roadMarks: [], traffic: [], boats: [], trees: [], lawns: [], parks: [], vehicles: [], lamps: [], walls: [], corners: [], markings: [], ponds: [], bridges: [], lotus: [], gates: [] };
+  const decor: Decor = { landmarks: [], paths: [], pools: [], roadMarks: [], traffic: [], boats: [], trees: [], lawns: [], parks: [], gardens: [], vehicles: [], lamps: [], walls: [], corners: [], markings: [], ponds: [], bridges: [], lotus: [], gates: [] };
   const total = spec.trees.reduce((sum, t) => sum + t.weight, 0);
   // The cap counts planting places, not kept trees: every place before the cap draws the
   // same numbers as before thinning, so the rest of the decoration is unchanged even in a
@@ -863,7 +873,14 @@ export function cityDecor(city: CityData, theme: CityTheme = 'modern'): Decor {
         decor.corners.push({ x: cx, y: base, z: cz, rotation: 0 });
     }
   }
-  openLand(city, spec, decor, plant);
+  openLand(city, theme, decor, plant);
+  plazas(city, theme, decor);
+  // A pair of guardians outside each gate, on the street the gate opens to.
+  if (spec.landmarks.gate)
+    for (const gate of decor.gates)
+      for (const side of [-0.86, 0.86]) decor.landmarks.push({ name: spec.landmarks.gate, x: gate.x + side, y: groundLevel(0) + 0.015, z: gate.z + 0.52, rotation: 0, scale: 0.8 });
+  // Nothing grows through a landmark. Trees go after every number is drawn, so the others stay.
+  decor.trees = decor.trees.filter((t) => decor.landmarks.every((l) => Math.hypot(t.x - l.x, t.z - l.z) > landmarkReach(theme, l) + 0.3));
   // Belt between the perimeter road (3 cells) and the beach (5.5 cells): lamps along the
   // road's outer edge, trees in the middle of the green.
   const r = city.root,
@@ -901,7 +918,8 @@ export function cityDecor(city: CityData, theme: CityTheme = 'modern'): Decor {
  * vehicles park along the kerbs. Everything is seeded from the layout, and nothing here can
  * reach a plot: the street margin is wider than any tree or vehicle.
  */
-function openLand(city: CityData, spec: (typeof THEMES)[CityTheme], decor: Decor, plant: (next: () => number, x: number, y: number, z: number) => void) {
+function openLand(city: CityData, theme: CityTheme, decor: Decor, plant: (next: () => number, x: number, y: number, z: number) => void) {
+  const spec = THEMES[theme];
   const r = city.root;
   const x0 = Math.round(r.x / 100),
     z0 = Math.round(r.z / 100),
@@ -948,6 +966,7 @@ function openLand(city: CityData, spec: (typeof THEMES)[CityTheme], decor: Decor
     }
   // Thin the planting on very open repositories instead of stopping part-way across.
   const pitch = Math.max(1.9, Math.sqrt((area * 0.6) / MAX_PARK_TREES));
+  const pick = parkLandmarks(theme, parcels);
   for (const p of parcels) {
     decor.parks.push({ x: p.x + p.width / 2, y, z: p.z + p.depth / 2, width: p.width - 2 * PARK_INSET, depth: p.depth - 2 * PARK_INSET });
     // Groves and clearings: each parcel keeps a clearing somewhere inside it.
@@ -956,6 +975,8 @@ function openLand(city: CityData, spec: (typeof THEMES)[CityTheme], decor: Decor
     const reach = Math.min(clearing * 0.6 + 0.9, Math.min(p.width, p.depth) / 2);
     const clearX = p.x + reach + ((next() % 1000) / 1000) * Math.max(0, p.width - 2 * reach),
       clearZ = p.z + reach + ((next() % 1000) / 1000) * Math.max(0, p.depth - 2 * reach);
+    const landmark = pick(p, clearX, clearZ);
+    if (landmark) decor.landmarks.push({ ...landmark, y });
     if (Math.min(p.width, p.depth) >= 5) {
       // Footpaths cross at the clearing; a large park keeps a pond there with a paved rim.
       decor.paths.push({ x: p.x + p.width / 2, y: y + 0.004, z: clearZ, width: p.width - 2 * PARK_INSET, depth: 0.32 });
@@ -963,8 +984,11 @@ function openLand(city: CityData, spec: (typeof THEMES)[CityTheme], decor: Decor
       if (Math.min(p.width, p.depth) >= 7) {
         const pw = clearing * 1.2,
           pd = clearing * 0.9;
-        decor.paths.push({ x: clearX, y: y + 0.004, z: clearZ, width: pw + 0.5, depth: pd + 0.5 });
-        decor.pools.push({ x: clearX, y: y + 0.014, z: clearZ, width: pw, depth: pd });
+        const { halfWidth, halfDepth } = landmark ? landmarkExtents(theme, landmark.name) : { halfWidth: 0, halfDepth: 0 };
+        const stand = 2 * (landmark?.scale ?? 0);
+        decor.paths.push({ x: clearX, y: y + 0.004, z: clearZ, width: Math.max(pw, halfWidth * stand) + 0.5, depth: Math.max(pd, halfDepth * stand) + 0.5 });
+        // A landmark keeps the paved forecourt and takes the water's place, unless it fits in it.
+        if (!landmark || (WET.has(landmark.name) && landmarkReach(theme, landmark) < Math.min(pw, pd) / 2 - 0.1)) decor.pools.push({ x: clearX, y: y + 0.014, z: clearZ, width: pw, depth: pd });
       }
     }
     for (let tz = p.z + 0.8; tz <= p.z + p.depth - 0.8; tz += pitch)
@@ -1010,6 +1034,127 @@ function openLand(city: CityData, spec: (typeof THEMES)[CityTheme], decor: Decor
       park(bx - 0.3, t, Math.PI / 2);
       park(bx + bw + 0.3, t, Math.PI / 2);
     }
+  }
+}
+
+/** Most landmarks in parks and on plazas, whatever the size of the repository. */
+const MAX_PARK_LANDMARKS = 60;
+const MAX_PLAZA_LANDMARKS = 40;
+/** Landmarks that may stand in a pool. */
+const WET: ReadonlySet<string> = new Set(['dragon-pillar', 'dragon-roost', 'sculpture']);
+/** How far a landmark may grow to fill its ground: the one hero, a park piece, a plaza piece. */
+const GROW = { hero: 2.6, park: 1.7, plaza: 1.5 } as const;
+/** No landmark stands taller than this: the height of a source file of some 130 code lines. */
+export const MAX_LANDMARK_HEIGHT = 5;
+/** Half the width of the walks that divide a plaza garden into four beds. */
+const WALK = 0.3;
+
+/** Radius of the ground a landmark covers, however it is turned. */
+export function landmarkReach(theme: CityTheme, l: { name: string; scale: number }): number {
+  const { halfWidth, halfDepth } = landmarkExtents(theme, l.name);
+  return Math.hypot(halfWidth, halfDepth) * l.scale;
+}
+
+type Parcel = { x: number; z: number; width: number; depth: number };
+/**
+ * Chooses the landmark at each park's clearing: the hero for the largest park, then the park
+ * pieces in turn, so neighbours differ. It draws no numbers of its own from the park's sequence,
+ * and a piece too big for the parcel is passed over.
+ */
+function parkLandmarks(theme: CityTheme, parcels: readonly Parcel[]) {
+  const { hero, park } = THEMES[theme].landmarks;
+  const roomy = [...parcels].sort((a, b) => Math.min(b.width, b.depth) - Math.min(a.width, a.depth) || b.width * b.depth - a.width * a.depth)[0];
+  let turn = 0;
+  return (p: Parcel, x: number, z: number): Omit<Landmark, 'y'> | null => {
+    if (turn >= MAX_PARK_LANDMARKS) return null;
+    // Distance from the clearing to the edge of the grass.
+    const room = Math.min(x - p.x, p.x + p.width - x, z - p.z, p.z + p.depth - z) - PARK_INSET;
+    const fit = (name: string, most: number) => Math.min(most, MAX_LANDMARK_HEIGHT / landmarkExtents(theme, name).height, room / landmarkReach(theme, { name, scale: 1 }));
+    if (p === roomy && fit(hero, GROW.hero) >= 1) return { name: hero, x, z, rotation: 0, scale: fit(hero, GROW.hero) };
+    for (let k = 0; k < park.length; k++) {
+      const name = park[(turn + k) % park.length]!;
+      const scale = fit(name, GROW.park);
+      if (scale < 1) continue;
+      turn += k + 1;
+      return { name, x, z, rotation: 0, scale };
+    }
+    return null;
+  };
+}
+
+/**
+ * Gardens on the open paving inside packages and directories: a landmark where two walks
+ * cross, between lawns with a tree at each corner. A square of free cells must hold one, clear
+ * of every plot in every frame, of nested districts, and of the header strip and border that
+ * carry the trees and walls.
+ */
+function plazas(city: CityData, theme: CityTheme, decor: Decor) {
+  const spec = THEMES[theme],
+    { plaza } = spec.landmarks;
+  const r = city.root;
+  const x0 = Math.floor(r.x / 100),
+    z0 = Math.floor(r.z / 100),
+    w = Math.ceil((r.x + r.width) / 100) - x0,
+    d = Math.ceil((r.z + r.depth) / 100) - z0;
+  /** The district whose paving a cell is, by index from 1; 0 where nothing may stand. */
+  const ground = new Uint32Array(w * d);
+  const fill = (rect: CityData['root'], margin: number, value: number, header = margin) => {
+    const ax = Math.max(0, Math.floor(rect.x / 100) - x0 - margin),
+      az = Math.max(0, Math.floor(rect.z / 100) - z0 - header),
+      bx = Math.min(w, Math.ceil((rect.x + rect.width) / 100) - x0 + margin),
+      bz = Math.min(d, Math.ceil((rect.z + rect.depth) / 100) - z0 + margin);
+    for (let z = az; z < bz; z++) if (bx > ax) ground.fill(value, z * w + ax, z * w + bx);
+  };
+  const districts = city.districts.filter((x) => x.depth > 0).sort((a, b) => a.depth - b.depth || (a.id < b.id ? -1 : 1));
+  districts.forEach((district, i) => {
+    fill(district.rect, 1, 0);
+    fill(district.rect, -1, i + 1, -3);
+  });
+  for (const plot of city.plots) fill(plot, 1, 0);
+  // The largest free square ending at each cell, district by district.
+  const side = new Uint8Array(w * d);
+  const spots: { x: number; z: number; side: number; district: number }[] = [];
+  for (let z = 0; z < d; z++)
+    for (let x = 0; x < w; x++) {
+      const at = z * w + x,
+        own = ground[at]!;
+      if (!own) continue;
+      const same = (cell: number) => (ground[cell] === own ? side[cell]! : 0);
+      side[at] = x && z ? Math.min(9, 1 + Math.min(same(at - 1), same(at - w), same(at - w - 1))) : 1;
+      if (side[at]! >= 2) spots.push({ x: x + 1 - side[at]! / 2, z: z + 1 - side[at]! / 2, side: side[at]!, district: own });
+    }
+  spots.sort((a, b) => b.side - a.side || a.district - b.district || a.z - b.z || a.x - b.x);
+  const placed: { x: number; z: number; district: number }[] = [];
+  for (const spot of spots) {
+    if (placed.length >= MAX_PLAZA_LANDMARKS) break;
+    // One to a neighbourhood: ground this far from a landmark stays open.
+    if (placed.some((p) => Math.hypot(p.x - spot.x, p.z - spot.z) < (p.district === spot.district ? 9 : 5))) continue;
+    // The garden keeps a verge of paving; its landmark leaves room for the beds.
+    const half = Math.min(3.4, spot.side / 2 - 0.3);
+    const fit = (n: string) => Math.min(GROW.plaza, Math.max(half * 0.55, Math.min(half, 0.9)) / landmarkReach(theme, { name: n, scale: 1 }));
+    const name = Array.from(plaza, (_, k) => plaza[(placed.length + k) % plaza.length]!).find((n) => fit(n) >= 1);
+    if (!name) continue;
+    placed.push(spot);
+    const x = x0 + spot.x,
+      z = z0 + spot.z,
+      base = groundLevel(districts[spot.district - 1]!.depth),
+      scale = fit(name);
+    decor.landmarks.push({ name, x, y: base + 0.015, z, rotation: 0, scale });
+    const inner = landmarkReach(theme, { name, scale }) * 0.8 + 0.12;
+    if (half - inner < 0.6) continue;
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1]) {
+        // An L-shaped bed round the corner of the crossing, as two lawns.
+        const bed = (ax: number, bx: number, az: number, bz: number) =>
+          decor.gardens.push({ x: x + (sx * (ax + bx)) / 2, y: base + 0.03, z: z + (sz * (az + bz)) / 2, width: bx - ax, depth: bz - az });
+        bed(inner, half, WALK, half);
+        if (inner - WALK > 0.2) bed(WALK, inner, inner, half);
+        if (decor.trees.length >= MAX_TREES) continue;
+        const tx = x + sx * (half - 0.45),
+          tz = z + sz * (half - 0.45),
+          kind = Math.floor(placeHash(tx, tz, 4) * spec.trees.length);
+        decor.trees.push({ x: tx, y: base + 0.03, z: tz, kind, scale: 0.85 + placeHash(tx, tz, 5) * 0.3, tint: Math.floor(placeHash(tx, tz, 6) * spec.trees[kind]!.tints.length), rotation: placeHash(tx, tz, 2) * Math.PI * 2, stretch: 0.88 + placeHash(tx, tz, 3) * 0.24 });
+      }
   }
 }
 
@@ -1216,13 +1361,17 @@ function noise3(x: number, y: number, z: number): number {
  * warm the sunlit top, cool the shade and vary per mass. Foliage carries `atlasPaint`, so the
  * species tint leaves the bark brown. Conifers are jagged, drooping tiers; the pine holds flat
  * cloud pads on near-level limbs; the willow hangs a curtain of strands from a dome.
+ *
+ * The `light` form (ADR-111) is for a tree a few pixels tall: the same masses, tiers and
+ * colours with fewer sides, and no limbs, clumps or undersides, inside the same outline.
  */
-export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
+export function treeGeometry(kind: TreeKind, light = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const bark = new THREE.Color('#6b5641');
   const up = new THREE.Vector3(0, 1, 0);
   /** Tapered wood from `from` to `to`, open at both ends: they sit in the ground, the trunk or the crown. */
   const wood = (from: THREE.Vector3, to: THREE.Vector3, r0: number, r1: number, sides: number) => {
+    if (light) return;
     const along = to.clone().sub(from),
       length = along.length();
     const g = new THREE.CylinderGeometry(r1, r0, length, sides, 1, true).translate(0, length / 2, 0);
@@ -1279,7 +1428,8 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
       axis.push(v3(dx * 1.05, height + rise, dz * 1.05));
       radius.push(girth * 0.4);
     }
-    tube(axis, radius, 6);
+    if (light) tube([axis[0]!, axis[3]!], [radius[1]!, radius[3]!], 3);
+    else tube(axis, radius, 6);
     return (y: number) => {
       let i = 1;
       while (i < axis.length - 1 && axis[i]!.y < y) i++;
@@ -1297,7 +1447,7 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
       bottom = Math.min(...masses.map(([, y, , r, sy]) => y - r * sy));
     // Leaf clumps on each mass's outer, upper side.
     const volumes: (readonly [number, number, number, number, number, number])[] = masses.map(([x, y, z, r, sy]) => [x, y, z, r, sy, 1]);
-    for (let k = 0; k < clumps; k++) {
+    for (let k = 0; k < (light ? 0 : clumps); k++) {
       const [x, y, z, r, sy] = masses[k % masses.length]!;
       const away = Math.hypot(x - centre.x, z - centre.z) > 0.02 ? Math.atan2(z - centre.z, x - centre.x) : k * 2.39996 + seed;
       const a = away + (((k * 0.618 + seed * 0.37) % 1) - 0.5) * 1.6;
@@ -1309,7 +1459,7 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
       cool = new THREE.Color(0.9, 0.96, 1.04),
       warm = new THREE.Color(1.07, 1.05, 0.9);
     volumes.forEach(([x, y, z, r, sy, level], index) => {
-      const g = mergeVertices(new THREE.IcosahedronGeometry(r, level).deleteAttribute('normal').deleteAttribute('uv'));
+      const g = mergeVertices(new THREE.IcosahedronGeometry(r, light ? 0 : level).deleteAttribute('normal').deleteAttribute('uv'));
       const position = g.getAttribute('position'),
         normal = new Float32Array(position.count * 3),
         colour = new Float32Array(position.count * 3),
@@ -1336,8 +1486,8 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
         const between = Math.min(1, Math.max(0, (own.dot(round) + 0.3) / 0.8));
         const occlusion = (0.7 + 0.3 * (n.y * 0.5 + 0.5)) * (0.84 + 0.16 * between * between * (3 - 2 * between));
         const grain = Math.sin(p.x * 91.7 + p.y * 47.3 + p.z * 63.1) * 43758.5453;
-        const light = 1.06 * (0.66 + 0.34 * height) * occlusion * tone * (1 - speckle + (grain - Math.floor(grain)) * speckle * 2);
-        shade.copy(cool).lerp(warm, height).multiplyScalar(light);
+        const lit = 1.06 * (0.66 + 0.34 * height) * occlusion * tone * (1 - speckle + (grain - Math.floor(grain)) * speckle * 2);
+        shade.copy(cool).lerp(warm, height).multiplyScalar(lit);
         colour.set([shade.r, shade.g, shade.b], i * 3);
       }
       g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
@@ -1366,7 +1516,7 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
     return head;
   };
   /** A conifer tier: a jagged skirt of needles drooping at its tips, with its underside. */
-  const tier = (y: number, r: number, h: number, sides: number, twist: number, light: number) => {
+  const tier = (y: number, r: number, h: number, sides: number, twist: number, tone: number) => {
     const rim: THREE.Vector3[] = [];
     for (let k = 0; k < sides * 2; k++) {
       const a = (k / (sides * 2)) * Math.PI * 2 + twist,
@@ -1381,8 +1531,11 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
     for (let k = 0; k < rim.length; k++) {
       const a = rim[k]!,
         b = rim[(k + 1) % rim.length]!;
-      vertices.push(...apex.toArray(), ...b.toArray(), ...a.toArray(), ...under.toArray(), ...a.toArray(), ...b.toArray());
-      colours.push(...[1, 0.66, 0.66, 0.5, 0.58, 0.58].flatMap((c) => [c * light, c * light, c * light]));
+      vertices.push(...apex.toArray(), ...b.toArray(), ...a.toArray());
+      colours.push(...[1, 0.66, 0.66].flatMap((c) => [c * tone, c * tone, c * tone]));
+      if (light) continue;
+      vertices.push(...under.toArray(), ...a.toArray(), ...b.toArray());
+      colours.push(...[0.5, 0.58, 0.58].flatMap((c) => [c * tone, c * tone, c * tone]));
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -1391,7 +1544,7 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
   };
   /** The willow's curtain: strands hanging from the dome, bellying out and ending raggedly. */
   const curtain = (cx: number, cz: number, topY: number, hemY: number, sides: number) => {
-    const g = new THREE.CylinderGeometry(1, 1, 1, sides, 3, true);
+    const g = new THREE.CylinderGeometry(1, 1, 1, sides, light ? 1 : 3, true);
     g.deleteAttribute('uv');
     const position = g.getAttribute('position'),
       colour = new Float32Array(position.count * 3);
@@ -1402,8 +1555,8 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
       const r = (0.29 - 0.07 * t + 0.045 * Math.sin(Math.PI * t)) * (1 + 0.07 * Math.sin(a * 5 + 1.3));
       const ragged = t === 0 ? (strand % 2 ? 0.07 : 0.02) + 0.025 * (1 + Math.sin(a * 3)) : 0;
       position.setXYZ(i, cx + Math.cos(a) * r, hemY + t * (topY - hemY) - ragged, cz + Math.sin(a) * r);
-      const light = (0.6 + 0.4 * t) * (strand % 2 ? 0.86 : 1);
-      colour.set([light, light, light], i * 3);
+      const lit = (0.6 + 0.4 * t) * (strand % 2 ? 0.86 : 1);
+      colour.set([lit, lit, lit], i * 3);
     }
     g.setAttribute('color', new THREE.BufferAttribute(colour, 3));
     g.computeVertexNormals();
@@ -1428,7 +1581,7 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
     case 'willow': {
       // A weeping crown: a small dome over a curtain of hanging strands.
       const head = broadleaf(0.36, 0.05, 0.06, [[0.9, 0.9, 0.13, 0.14, 0.65], [3.8, 0.9, 0.13, 0.14, 0.65]], [0.16, 0.16, 0.65], 2, 5);
-      curtain(head.x, head.z, head.y - 0.02, 0.17, 14);
+      curtain(head.x, head.z, head.y - 0.02, 0.17, light ? 7 : 14);
       break;
     }
     case 'conifer':
@@ -1441,7 +1594,7 @@ export function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
         [0.42, 0.155, 0.16],
         [0.52, 0.115, 0.15],
         [0.61, 0.075, 0.14],
-      ].forEach(([y, r, h], i) => parts.push(tier(y!, r!, h!, 8, i * 0.7 + 0.3, 0.86 + i * 0.03)));
+      ].forEach(([y, r, h], i) => parts.push(tier(y!, r!, h!, light ? 5 : 8, i * 0.7 + 0.3, 0.86 + i * 0.03)));
       break;
     case 'pine': {
       // A wind-shaped pine: flat cloud pads on near-level limbs from a bowed trunk.

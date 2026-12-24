@@ -17,7 +17,9 @@ import {
   districtFamily,
   gateGeometry,
   lampGeometry,
+  landmarkReach,
   lotusGeometry,
+  MAX_LANDMARK_HEIGHT,
   MAX_WALLED_PACKAGES,
   partGeometry,
   pavilionRoofGeometry,
@@ -26,6 +28,8 @@ import {
   wallAt,
   windowRows,
 } from '../src/city/architecture';
+import { landmarkExtents, landmarkGeometry, loadLandmarks } from '../src/city/landmarks';
+import { Scatter, scatterOrder, type Spot } from '../src/city/scatter';
 import { box, CITY_THEMES, defineTheme, THEMES, WINDOW } from '../src/city/themes';
 import { sceneryGeometry, skyDome } from '../src/city/atmosphere';
 import { BALCONY_ROWS, FINE_PARTS, FRONT_PARTS, PART_REACH } from '../src/city/parts';
@@ -65,6 +69,7 @@ const city: CityData = {
   plotCount: geometry.plots.length,
   buildings: [],
   rootPlots: geometry.plots.filter((p) => depthOf(p.districtId) === 0).map((p) => p.rect),
+  plots: geometry.plots.map((p) => p.rect),
   districts: geometry.districts.map((d) => ({
     id: d.id,
     rect: d.rect,
@@ -345,6 +350,95 @@ describe.each(CITY_THEMES)('decorative city architecture: %s', (theme) => {
     car.dispose();
   });
 
+  it('stands landmarks only on open ground: in parks, in plaza gardens and beside gates', () => {
+    const decor = cityDecor(city, theme);
+    const names = [spec.landmarks.hero, ...spec.landmarks.park, ...spec.landmarks.plaza];
+    expect(decor.landmarks.length).toBeGreaterThan(0);
+    // One hero to a city, in a park.
+    expect(decor.landmarks.filter((l) => l.name === spec.landmarks.hero).length).toBeLessThanOrEqual(1);
+    const guards = decor.landmarks.filter((l) => l.name === spec.landmarks.gate);
+    expect(guards.length).toBe(spec.landmarks.gate ? decor.gates.length * 2 : 0);
+    const blocks = city.districts.filter((d) => d.depth === 1);
+    const gap = (x: number, z: number, rect: { x: number; z: number; width: number; depth: number }) =>
+      Math.hypot(Math.max(0, rect.x / 100 - x, x - (rect.x + rect.width) / 100), Math.max(0, rect.z / 100 - z, z - (rect.z + rect.depth) / 100));
+    for (const l of decor.landmarks) {
+      const { height } = landmarkExtents(theme, l.name);
+      const reach = landmarkReach(theme, l);
+      expect(height * l.scale).toBeLessThanOrEqual(MAX_LANDMARK_HEIGHT + 1e-9);
+      // Turned any way, it stays off every plot of every frame.
+      for (const plot of geometry.plots) expect(gap(l.x, l.z, plot.rect)).toBeGreaterThan(reach);
+      if (guards.includes(l)) {
+        for (const b of blocks) expect(gap(l.x, l.z, b.rect)).toBeGreaterThan(0);
+        continue;
+      }
+      expect(names).toContain(l.name);
+      const park = decor.parks.find((p) => Math.abs(l.x - p.x) < p.width / 2 && Math.abs(l.z - p.z) < p.depth / 2);
+      if (park) {
+        expect(Math.min(park.width / 2 - Math.abs(l.x - park.x), park.depth / 2 - Math.abs(l.z - park.z))).toBeGreaterThanOrEqual(reach - 1e-9);
+        continue;
+      }
+      // On a plaza it lies wholly inside one district, clear of the districts nested in it.
+      const own = city.districts
+        .filter((d) => d.depth > 0 && gap(l.x, l.z, d.rect) === 0)
+        .sort((a, b) => b.depth - a.depth)[0]!;
+      const { x, z, width, depth } = own.rect;
+      expect(Math.min(l.x - x / 100, (x + width) / 100 - l.x, l.z - z / 100, (z + depth) / 100 - l.z)).toBeGreaterThan(reach);
+      for (const d of city.districts) if (d.depth > own.depth) expect(gap(l.x, l.z, d.rect)).toBeGreaterThan(reach);
+    }
+    // Landmarks keep out of each other's ground, and no tree grows through one.
+    decor.landmarks.forEach((a, i) => {
+      for (const b of decor.landmarks.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(landmarkReach(theme, a) + landmarkReach(theme, b));
+      for (const t of decor.trees) expect(Math.hypot(t.x - a.x, t.z - a.z)).toBeGreaterThan(landmarkReach(theme, a));
+    });
+    for (const bed of decor.gardens)
+      for (const plot of geometry.plots)
+        expect(
+          Math.abs(bed.x - (plot.rect.x + plot.rect.width / 2) / 100) < (bed.width + plot.rect.width / 100) / 2 &&
+            Math.abs(bed.z - (plot.rect.z + plot.rect.depth / 2) / 100) < (bed.depth + plot.rect.depth / 100) / 2,
+        ).toBe(false);
+  });
+
+  it('unpacks its landmark models within their published size', async () => {
+    const models = await loadLandmarks(theme);
+    const { hero, park, plaza, gate } = spec.landmarks;
+    expect(models.map((m) => m.name).sort()).toEqual([...new Set([hero, ...park, ...plaza, ...(gate ? [gate] : [])])].sort());
+    for (const model of models) {
+      const { halfWidth, halfDepth, height } = landmarkExtents(theme, model.name);
+      for (const part of ['fine', 'light', 'moving'] as const) {
+        const g = landmarkGeometry(model, part);
+        if (!g) {
+          expect(part).toBe('moving');
+          continue;
+        }
+        const vertices = g.getAttribute('position').count;
+        expect(g.getIndex()!.count).toBe(model[part]!.triangles * 3);
+        expect(Math.max(...g.getIndex()!.array)).toBeLessThan(vertices);
+        for (const name of ['normal', 'color', ...(part === 'moving' ? ['atlasTurn'] : [])]) expect(g.getAttribute(name).count).toBe(vertices);
+        const normal = g.getAttribute('normal');
+        for (let i = 0; i < vertices; i += 7) expect(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i))).toBeCloseTo(1, 5);
+        g.computeBoundingBox();
+        const { min, max } = g.boundingBox!;
+        // Every model stands on the ground, inside the extents that placement relies on.
+        expect(min.y).toBeGreaterThan(-0.08);
+        expect(max.y).toBeLessThanOrEqual(height);
+        expect(Math.max(max.x, -min.x)).toBeLessThanOrEqual(halfWidth);
+        expect(Math.max(max.z, -min.z)).toBeLessThanOrEqual(halfDepth);
+        if (part === 'moving') {
+          // Through a whole turn as well: each point's distance from the hub, plus what it carries.
+          const p = g.getAttribute('position'),
+            turn = g.getAttribute('atlasTurn');
+          for (let i = 0; i < vertices; i++) {
+            const radius = Math.hypot(turn.getY(i), turn.getZ(i) - turn.getX(i));
+            expect(radius + Math.abs(p.getX(i) - turn.getY(i))).toBeLessThanOrEqual(halfWidth);
+            expect(turn.getX(i) + radius + p.getY(i) - turn.getZ(i)).toBeLessThanOrEqual(height);
+            expect(turn.getX(i) - radius + p.getY(i) - turn.getZ(i)).toBeGreaterThan(0);
+          }
+        }
+        g.dispose();
+      }
+    }
+  });
+
   it('keeps footpaths in parks, road marks and traffic on streets, and boats at sea', () => {
     const decor = cityDecor(city, theme);
     const blocks = city.districts.filter((d) => d.depth === 1);
@@ -417,6 +511,23 @@ describe.each(CITY_THEMES)('decorative city architecture: %s', (theme) => {
       // Small street furniture: below the 0.8 minimum building height plus its roof.
       expect(g.boundingBox!.max.y).toBeLessThan(1.1);
       g.dispose();
+    }
+  });
+
+  it('gives every tree a light form in few triangles and the same outline', () => {
+    const triangles = (g: THREE.BufferGeometry) => g.getIndex()!.count / 3;
+    for (const { kind } of spec.trees) {
+      const fine = treeGeometry(kind),
+        light = treeGeometry(kind, true);
+      expect(triangles(light)).toBeLessThanOrEqual(Math.min(150, triangles(fine) * 0.45));
+      expect(light.getAttribute('atlasPaint').count).toBe(light.getAttribute('position').count);
+      for (const g of [fine, light]) g.computeBoundingBox();
+      for (const axis of ['x', 'y', 'z'] as const)
+        for (const side of ['min', 'max'] as const)
+          // Trees switch form at 16 pixels to a unit, where 0.08 is little more than a pixel.
+          expect(Math.abs(light.boundingBox![side][axis] - fine.boundingBox![side][axis]), `${kind} ${side}.${axis}`).toBeLessThan(0.08);
+      fine.dispose();
+      light.dispose();
     }
   });
 
@@ -700,5 +811,45 @@ describe('pavilion roof', () => {
     expect(turned.boundingBox!.max.x).toBeGreaterThan(0.45);
     g.dispose();
     turned.dispose();
+  });
+});
+
+describe('scattered trees and landmarks', () => {
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
+  camera.updateMatrixWorld();
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const view = (close: number) => ({ frustum, eye: camera.position, pixels: 1000, close });
+  const spot = (z: number, scale = 1): Spot => ({ matrix: new THREE.Matrix4().setPosition(0, 0, z), sphere: new THREE.Sphere(new THREE.Vector3(0, 0, z), 1), scale, tint: new THREE.Color(scale / 2, 0, 0) });
+  // Behind the camera; far; near; far but twice the size, so its own model shows as large.
+  const spots = [spot(20), spot(-100), spot(-10), spot(-100, 2)];
+
+  it('draws near copies in full, others on screen light, and none off screen', () => {
+    expect(scatterOrder(spots, view(16))).toEqual({ near: [2, 3], far: [1], unseen: [0] });
+    expect(scatterOrder(spots, view(1000))).toEqual({ near: [], far: [1, 2, 3], unseen: [0] });
+    expect(scatterOrder([], view(16))).toEqual({ near: [], far: [], unseen: [] });
+  });
+
+  it('gives the shadow pass every copy and the next view only its own', () => {
+    const batch = () => new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), spots.length);
+    const batches = { fine: batch(), light: batch(), moving: batch() };
+    const scatter = new Scatter(spots, batches);
+    const depths = (mesh: THREE.InstancedMesh, count = mesh.count) => Array.from({ length: count }, (_, i) => mesh.instanceMatrix.array[i * 16 + 14]);
+    scatter.arrange(view(16), true);
+    expect(depths(batches.fine)).toEqual([-10, -100]);
+    expect(depths(batches.moving)).toEqual([-10, -100, -100]);
+    expect(depths(batches.light)).toEqual([-100]);
+    expect(depths(batches.light, 4).sort()).toEqual([-10, -100, -100, 20].sort());
+    const shadow = [batches.light.onBeforeShadow, batches.light.onAfterShadow].map((hook) => hook as unknown as () => void);
+    shadow[0]!();
+    expect(batches.light.count).toBe(spots.length);
+    shadow[1]!();
+    expect(batches.light.count).toBe(1);
+    // Copies keep their own tint when a view reorders them.
+    expect(batches.fine.instanceColor!.array.slice(0, 6)).toEqual(new Float32Array([0.5, 0, 0, 1, 0, 0]));
+    const version = batches.light.instanceMatrix.version;
+    scatter.arrange(view(16), false);
+    expect(batches.light.instanceMatrix.version).toBe(version);
+    scatter.arrange(view(1000), false);
+    expect([batches.fine.count, batches.light.count, batches.moving.count]).toEqual([0, 3, 3]);
   });
 });

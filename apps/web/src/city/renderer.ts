@@ -23,7 +23,10 @@ import {
   windowRows,
   withPaintMask,
   type Circuit,
+  type Landmark,
 } from './architecture';
+import { landmarkExtents, landmarkGeometry, landmarkMaterial, loadLandmarks, turningMaterial } from './landmarks';
+import { Scatter, type ScatterBatches, type ScatterView, type Spot } from './scatter';
 import { BALCONY_ROWS, CORNER_PARTS, FINE_PARTS, FINE_PLOTS, FIXED_PARTS, FRONT_PARTS, PART_REACH, partGeometry } from './parts';
 import { TOWN_WALL_HEIGHT, boatGeometry, bridgeGeometry, cornerGeometry, depotGeometry, gateGeometry, lampGeometry, lotusGeometry, merlonGeometry, townWallGeometry } from './props';
 import { roleRoofGeometry, sourceRoofGeometry } from './roofs';
@@ -283,6 +286,8 @@ export class CityRenderer {
   private readonly decorations: THREE.InstancedMesh[] = [];
   /** Parked and moving cars, one batch per car model (ADR-107). */
   private readonly vehicles: THREE.InstancedMesh[] = [];
+  /** Trees and landmarks, chosen for each view (ADR-111). */
+  private readonly scatters: Scatter[] = [];
   private readonly traffic: THREE.InstancedMesh[] = [];
   private roadMarks: THREE.Mesh | null = null;
   private readonly sun: THREE.DirectionalLight;
@@ -551,7 +556,7 @@ export class CityRenderer {
       greens.push(covered(g.setAttribute('color', new THREE.BufferAttribute(values, 3)), cover));
     };
     for (const l of decor.lawns) flat(l.x, l.y, l.z, Math.max(0.1, l.width), l.depth, 0, ground.lawn);
-    for (const p of decor.parks) flat(p.x, p.y, p.z, p.width, p.depth, 0, ground.lawn);
+    for (const p of [...decor.parks, ...decor.gardens]) flat(p.x, p.y, p.z, p.width, p.depth, 0, ground.lawn);
     for (const p of decor.paths) flat(p.x, p.y, p.z, p.width, p.depth, 0, ground.rootKerb, COVER.sand);
     if (ground.marking) for (const m of decor.markings) flat(m.x, m.y, m.z, m.length, 0.07, m.rotation, ground.marking, COVER.none);
     const groundMaterial = this.ownMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }));
@@ -680,13 +685,19 @@ export class CityRenderer {
       const size = new THREE.Vector3();
       this.spec.trees.forEach((kind, k) => {
         const list = decor.trees.filter((t) => t.kind === k);
-        const mesh = this.batch(this.ownGeometry(treeGeometry(kind.kind)), foliage, list.length, 'cast');
-        list.forEach((t, i) => {
-          mesh.setMatrixAt(i, matrix.makeRotationY(t.rotation).scale(size.set(t.scale, t.scale * t.stretch, t.scale)).setPosition(t.x, t.y, t.z));
-          mesh.setColorAt(i, color.set(kind.tints[t.tint]!));
-        });
-        this.finish(mesh);
-        this.decorations.push(mesh);
+        if (!list.length) return;
+        const tints = kind.tints.map((tint) => new THREE.Color(tint));
+        const fine = this.ownGeometry(treeGeometry(kind.kind));
+        fine.computeBoundingSphere();
+        const { center: middle, radius } = fine.boundingSphere!;
+        this.addScatter(
+          list.map((t) => {
+            const at = new THREE.Matrix4().makeRotationY(t.rotation).scale(size.set(t.scale, t.scale * t.stretch, t.scale)).setPosition(t.x, t.y, t.z);
+            // A little wider than the tree at rest: it sways.
+            return { matrix: at, sphere: new THREE.Sphere(middle.clone().applyMatrix4(at), radius * t.scale * Math.max(1, t.stretch) + 0.1), scale: t.scale, tint: tints[t.tint]! };
+          }),
+          { fine: this.batch(fine, foliage, list.length), light: this.batch(this.ownGeometry(treeGeometry(kind.kind, true)), foliage, list.length, 'cast') },
+        );
       });
       this.decorations.push(place(this.batch(this.ownGeometry(lampGeometry(this.spec.lamp)), coloured(), decor.lamps.length, 'cast'), decor.lamps));
       if (this.spec.vehicles && decor.vehicles.length) {
@@ -779,14 +790,19 @@ export class CityRenderer {
       place(this.batch(this.ownGeometry(cornerGeometry(this.spec.walls)), coloured(), decor.corners.length, 'both'), decor.corners);
       place(this.batch(this.ownGeometry(gateGeometry(this.spec.walls)), coloured(), decor.gates.length, 'both'), decor.gates);
     }
+    if (!lite) this.addLandmarks(theme, decor.landmarks);
     if (this.field) {
-      // Trees and town walls shade the ground around them too; they never move.
+      // Trees, landmarks and town walls shade the ground around them too; they never move.
       const list: number[] = [];
       for (const t of decor.trees) list.push(t.x, t.z, 0.2 * t.scale, 0.2 * t.scale, 0.75 * t.scale * t.stretch, 0.35);
       for (const s of decor.walls) {
         const along = Math.abs(Math.cos(s.rotation)),
           across = Math.abs(Math.sin(s.rotation));
         list.push(s.x, s.z, (along * s.length) / 2 + across * 0.07, (across * s.length) / 2 + along * 0.07, 0.3, 0.45);
+      }
+      for (const l of decor.landmarks) {
+        const { halfWidth, halfDepth, height } = landmarkExtents(theme, l.name);
+        list.push(l.x, l.z, halfWidth * l.scale * 0.8, halfDepth * l.scale * 0.8, height * l.scale * 0.5, 0.4);
       }
       this.staticOccluders = new Float32Array(list);
     }
@@ -1344,6 +1360,63 @@ export class CityRenderer {
     this.shadowDirty = true;
   }
 
+  /**
+   * Draws the landmarks once their style's models arrive (ADR-111). They are decoration: if the
+   * chunk never loads, the city is complete without them.
+   */
+  private addLandmarks(theme: CityTheme, landmarks: readonly Landmark[]) {
+    if (!landmarks.length) return;
+    loadLandmarks(theme).then(
+      (models) => {
+        if (this.disposed) return;
+        const still = this.ownMaterial(landmarkMaterial()),
+          turning = this.ownMaterial(turningMaterial(this.clock));
+        const size = new THREE.Vector3();
+        for (const model of models) {
+          const list = landmarks.filter((l) => l.name === model.name);
+          if (!list.length) continue;
+          const { halfWidth, halfDepth, height } = landmarkExtents(theme, model.name);
+          const moving = landmarkGeometry(model, 'moving');
+          this.addScatter(
+            list.map((l) => ({
+              matrix: new THREE.Matrix4().makeRotationY(l.rotation).scale(size.setScalar(l.scale)).setPosition(l.x, l.y, l.z),
+              sphere: new THREE.Sphere(new THREE.Vector3(l.x, l.y + (height * l.scale) / 2, l.z), Math.hypot(halfWidth, halfDepth, height / 2) * l.scale),
+              scale: l.scale,
+            })),
+            {
+              fine: this.batch(this.ownGeometry(landmarkGeometry(model, 'fine')!), still, list.length, 'receive'),
+              light: this.batch(this.ownGeometry(landmarkGeometry(model, 'light')!), still, list.length, 'both'),
+              // The shadow map is drawn once, so what turns casts none.
+              moving: moving && this.batch(this.ownGeometry(moving), turning, list.length, 'receive'),
+            },
+          );
+        }
+        this.shadowDirty = true;
+        this.invalidate();
+      },
+      () => {},
+    );
+  }
+
+  private addScatter(spots: readonly Spot[], batches: ScatterBatches) {
+    const scatter = new Scatter(spots, batches);
+    this.scatters.push(scatter);
+    this.decorations.push(...scatter.meshes);
+  }
+
+  /** Draw only the trees and landmarks on screen, and in full only those near enough to show it. */
+  private arrangeScatters(shadows: boolean) {
+    if (!this.scatters.length) return;
+    this.camera.updateMatrixWorld();
+    const view: ScatterView = {
+      frustum: new THREE.Frustum().setFromProjectionMatrix(matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)),
+      eye: this.camera.position,
+      pixels: (this.height * this.ratio) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2)),
+      close: CLOSE_SCALE,
+    };
+    for (const scatter of this.scatters) scatter.arrange(view, shadows);
+  }
+
   private ownGeometry<T extends THREE.BufferGeometry>(g: T): T {
     this.geometry.add(g);
     return g;
@@ -1484,6 +1557,7 @@ export class CityRenderer {
     for (const cars of [...this.vehicles, ...this.traffic]) cars.visible = rendered >= VEHICLE_SCALE;
     if (this.roadMarks) this.roadMarks.visible = rendered >= 2.5;
     const shadowFrame = this.shadowsOn && this.shadowDirty;
+    this.arrangeScatters(shadowFrame);
     if (shadowFrame) {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowDirty = false;
@@ -2173,6 +2247,10 @@ export class CityRenderer {
     this.resizeObserver.disconnect();
     this.controls.removeEventListener('change', this.invalidate);
     this.controls.removeEventListener('change', this.noteInput);
+    // The controls reach the document through the canvas to drop their key listener, and React
+    // has detached it by now. A listener left behind would keep this whole city in memory.
+    const { ownerDocument } = this.renderer.domElement;
+    this.renderer.domElement.getRootNode = () => ownerDocument;
     this.controls.dispose();
     cancelAnimationFrame(this.driveFrame);
     for (const mesh of this.instances) mesh.dispose();

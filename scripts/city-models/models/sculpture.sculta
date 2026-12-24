@@ -1,0 +1,10 @@
+# A brushed steel knot on a granite plinth (modern).
+def knot(t) = (0.16 * (sin(t) + 2 * sin(2 * t)), 0.16 * (cos(t) - 2 * cos(2 * t)), 0 - 0.2 * sin(3 * t))
+def up(m) = m | rot(90, 0, 0) | move(0, 0, 0.72) | mat("steel", color=(0.74, 0.78, 0.80)) | smooth(angle=70)
+def ring(r, n) = [(r * cos(2 * pi * i / n), r * sin(2 * pi * i / n)) for i in range(n)]
+plinth = box(0.72, 0.72, 0.1, z0=0) | bevel(top_rim, 0.02) | mat("granite", color=(0.36, 0.38, 0.40))
+plate = box(0.5, 0.5, 0.05, z0=0.1) | mat("granite_light", color=(0.55, 0.57, 0.58))
+# Two open halves that overlap: a round section hides the joins.
+half_a = up(sweep(ring(0.062, 8), [knot(0.1 + (pi + 0.1) * i / 27) for i in range(28)]))
+half_b = up(sweep(ring(0.062, 8), [knot(pi + 0.1 + (pi + 0.1) * i / 27) for i in range(28)]))
+foot = cyl(0.05, 0.12, segs=10, z0=0.12) | mat("steel", color=(0.72, 0.76, 0.79))

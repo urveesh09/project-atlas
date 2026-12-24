@@ -8,8 +8,18 @@ change is in [docs/implementation-status.md](docs/implementation-status.md) and 
 
 ### Fixed
 - Zebra crossings and lane dashes no longer break into speckle close to the camera (ADR-110).
+- Closing the 3D city, or changing its style or detail, now frees its memory. Before, each
+  change kept about 17 MB for as long as the page was open (ADR-111).
 
 ### Changed
+- Landmarks in every city ([ADR-111](docs/adr/ADR-111-sculpted-landmarks.md)): each style has
+  its own, in parks, in new gardens on open paving and beside gates. Modern has a turning
+  Ferris wheel, a glasshouse, fountains, knot sculptures and cafés. Eastern has a dragon
+  coiled round a pillar, bell pavilions, moon gates, incense burners and guardian lions.
+  Western has a dragon on a ruined tower, windmills with turning sails, fountains, abbey
+  ruins, market stalls and wells. They carry no data. Trees and landmarks off screen are no
+  longer drawn, and distant ones draw lighter models, so the city needs less graphics time
+  than before.
 - Remodelled city ([ADR-110](docs/adr/ADR-110-city-models-round-4.md)): towers gain
   pilasters, crowns, balconies and canopied entrances; pagodas stand on columns under
   ridged, upturned eaves; castles and houses gain buttresses, bay windows, porches and
