@@ -187,7 +187,8 @@ must be green before a change counts as verified.
   rehearsal's nft check real. ADR-108 pins Debian 13.7's fixed glibc in every image's
   `patched` stage and PostgreSQL client 17.12 in the backup tools. When Debian withdraws a
   pinned version, read the current one with `apt-cache policy` inside the pinned base.
-  Allocate ADR-109 next.
+  ADR-112 moves every image to Node 24.24.0, glibc 2.41-12+deb13u6 and OpenSSL 3.5.10.
+  ADR-109 to ADR-111 are in open pull requests. Allocate ADR-113 next.
 - Commit messages explain why. Never skip hooks.
 
 ## 6. Known pitfalls

@@ -6,6 +6,11 @@ change is in [docs/implementation-status.md](docs/implementation-status.md) and 
 
 ## [Unreleased]
 
+### Security
+- The container images move to Node 24.24.0 with Debian's current glibc, OpenSSL and account
+  tools, which fix 16 High findings in the API image and seven in the sandbox image
+  ([ADR-112](docs/adr/ADR-112-node-24-24-0-images.md)).
+
 ### Changed
 - A clearer first screen ([ADR-109](docs/adr/ADR-109-first-run-clarity.md)): the overview
   opens with *Where to look first*, up to three files to start with and why. Coverage
