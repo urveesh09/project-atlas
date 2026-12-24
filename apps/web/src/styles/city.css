@@ -13,6 +13,11 @@
 @media (min-width: 1351px) { .city-content > .city-inspector { position: sticky; top: 0; max-height: calc(100vh - 96px); overflow-y: auto; } }
 .city-content .city { min-width: 0; }
 @media (max-width: 1350px) { .city-content { display: block; } }
+/* With the tree hidden, laptops have room to keep the evidence beside the city (ADR-109). */
+@media (min-width: 1100px) and (max-width: 1350px) {
+  .app.tree-hidden:not(.with-source) .city-content { display: grid; }
+  .app.tree-hidden:not(.with-source) .city-content > .city-inspector { position: sticky; top: 0; max-height: calc(100vh - 96px); overflow-y: auto; }
+}
 .with-source .city-content { display: block; }
 .city-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding: 12px 16px 2px; }
 .city-heading h1 { font-size: 17px; letter-spacing: -.01em; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
@@ -79,6 +84,10 @@
 .city .city-crumb:hover { background: rgba(29, 95, 138, 0.1); }
 .city-loading { color: #263344; padding: 24px; }
 .city-message { padding: 12px 20px; color: var(--text); background: var(--panel-2); margin: 0; }
+/* The exact meaning of the dependency lines stays one click away (ADR-109). */
+.city-overlay-about { padding: 0 20px; margin: -6px 0 12px; font-size: 12px; }
+.city-overlay-about summary { cursor: pointer; color: var(--accent); min-height: 24px; display: inline-flex; align-items: center; }
+.city-overlay-about .city-note { padding: 0; margin: 4px 0 0; }
 .city-details { border-top: 1px solid var(--border); padding: 12px 20px; }
 .city-details summary { min-height: 44px; cursor: pointer; display: list-item; padding-top: 10px; }
 .city-details ul, .reach-results ul { list-style: none; padding: 0; }
@@ -128,6 +137,9 @@
 .start-hide:hover { background: var(--control-hover); color: var(--text); }
 @media (max-width: 640px) {
   .start p { display: none; }
+  /* Phones list the tasks one under another, so none is cut off at the edge (ADR-109). */
+  .start-tasks { flex-direction: column; overflow-x: visible; flex-basis: 100%; }
+  .start-tasks li { flex: none; }
 }
 /* Task icons only where the cards have room for them on one line. */
 @media (max-width: 1499px) {
