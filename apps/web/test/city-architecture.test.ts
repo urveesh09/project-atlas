@@ -12,6 +12,7 @@ import {
   vehicleGeometry,
   boatGeometry,
   BOAT_PAINTS,
+  REAL_BALCONIES,
   cornerGeometry,
   districtFamily,
   gateGeometry,
@@ -23,9 +24,14 @@ import {
   topExtent,
   treeGeometry,
   wallAt,
+  windowRows,
 } from '../src/city/architecture';
 import { box, CITY_THEMES, defineTheme, THEMES, WINDOW } from '../src/city/themes';
 import { sceneryGeometry, skyDome } from '../src/city/atmosphere';
+import { BALCONY_ROWS, FINE_PARTS, FRONT_PARTS, PART_REACH } from '../src/city/parts';
+import { depotGeometry, merlonGeometry, townWallGeometry } from '../src/city/props';
+import { roleRoofGeometry, sourceRoofGeometry } from '../src/city/roofs';
+import { Sculpt, lens, outline } from '../src/city/sculpt';
 
 const repoId = localRepositoryId('3f2a9c4e-8b1d-4f6a-9c2e-7d5b1a0e4c3f');
 const file = (path: string) => lineageId(repoId, '0'.repeat(40), '0'.repeat(40), path);
@@ -203,21 +209,37 @@ describe.each(CITY_THEMES)('decorative city architecture: %s', (theme) => {
           g.dispose();
           continue;
         }
+        if (FRONT_PARTS.has(part.kind)) {
+          // Built in world units against a wall at z = 0: its depth adds to the widest wall.
+          const g = partGeometry(part.kind, 4);
+          g.computeBoundingBox();
+          const b = g.boundingBox!;
+          const wall = Math.max(...a.tiers.flatMap((t) => [t.hx, t.hz, t.hx * t.taper, t.hz * t.taper]));
+          expect(wall + b.max.z).toBeLessThanOrEqual(0.7);
+          expect(b.max.z).toBeGreaterThan(0.1);
+          expect(Math.max(-b.min.x, b.max.x)).toBeLessThan(0.3);
+          expect(b.min.y).toBeGreaterThanOrEqual(-1e-6);
+          g.dispose();
+          continue;
+        }
         for (let fraction = 0; fraction <= 1; fraction += 0.05) {
           const wall = wallAt(a, fraction);
           const base = part.kind === 'platform' || part.kind === 'terrace';
-          const reach = part.kind === 'eave' ? 1 / 0.7 : part.kind === 'terrace' ? 1.55 : part.kind === 'platform' ? 1.4 : (part.overhang ?? 1.08);
+          const reach = part.kind === 'eave' ? 1 / 0.7 : part.kind === 'terrace' ? 1.55 : part.kind === 'platform' ? 1.4 : (part.overhang ?? PART_REACH[part.kind] ?? 1.08);
           // Plot centres are 2 cells apart: 0.7 leaves a clear gap to any neighbour.
           if (base) expect(Math.min(0.7, Math.max(wall.hx, wall.hz) * reach)).toBeLessThanOrEqual(0.7);
           else expect(Math.max(wall.hx, wall.hz) * reach).toBeLessThanOrEqual(0.7);
         }
         const sides = part.kind === 'platform' || part.kind === 'terrace' ? [4 as const] : [...new Set(a.tiers.map((t) => t.sides))];
         for (const s of sides) {
-          const g = partGeometry(part.kind, s);
-          // Unit outlines: corners at ±1 (4 sides) or circumradius 1; a terrace's balustrade rises a little.
-          expectInside(g, 1, part.kind === 'terrace' ? 1.06 : 1);
-          expect(g.getAttribute('position').count).toBeGreaterThan(0);
-          g.dispose();
+          // The light model of a large city keeps to the same outline as the fine one.
+          for (const fine of [true, false]) {
+            const g = partGeometry(part.kind, s, fine);
+            // Unit outlines: corners at ±1 (4 sides) or circumradius 1; a terrace's balustrade rises a little.
+            expectInside(g, 1, part.kind === 'terrace' ? 1.06 : 1);
+            expect(g.getAttribute('position').count).toBeGreaterThan(0);
+            g.dispose();
+          }
         }
       }
   });
@@ -374,7 +396,7 @@ describe.each(CITY_THEMES)('decorative city architecture: %s', (theme) => {
       expect(boat.hx).toBeGreaterThan(r.width / 200 + 8);
       expect(boat.hz).toBeGreaterThan(r.depth / 200 + 8);
     }
-    for (const g of [boatGeometry(), vehicleGeometry(true)]) {
+    for (const g of [boatGeometry(spec.boat), vehicleGeometry(true)]) {
       expect(g.getAttribute('color').count).toBe(g.getAttribute('position').count);
       g.dispose();
     }
@@ -513,6 +535,154 @@ describe('tree cap', () => {
       expect(trees).toBeGreaterThan(8_000 * 0.45);
       expect(trees).toBeLessThan(8_000 * 0.55);
     }
+  });
+});
+
+describe('modelling kit', () => {
+  /** Every triangle of a closed convex model faces away from its middle. */
+  const expectOutward = (g: THREE.BufferGeometry, middle: THREE.Vector3) => {
+    const flat = g.toNonIndexed(),
+      p = flat.getAttribute('position');
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (let i = 0; i < p.count; i += 3) {
+      a.fromBufferAttribute(p, i);
+      b.fromBufferAttribute(p, i + 1);
+      c.fromBufferAttribute(p, i + 2);
+      const out = a.clone().add(b).add(c).divideScalar(3).sub(middle);
+      expect(b.sub(a).cross(c.sub(a)).dot(out)).toBeGreaterThan(0);
+    }
+    flat.dispose();
+    g.dispose();
+  };
+
+  it('winds every primitive outwards, in moved, turned and stretched frames too', () => {
+    const tone = lens(1);
+    const origin = new THREE.Vector3();
+    expectOutward(new Sculpt().box(-1, 1, -1, 1, -1, 1, tone, { bottom: true }).build(), origin);
+    expectOutward(new Sculpt().bar([-1, -0.4, 0.2], [1, 0.4, -0.2], 0.2, 0.3, tone).build(), origin);
+    for (const sides of [4, 8, 12] as const) expectOutward(new Sculpt().turned(outline(sides, 1, 1), [[1, -0.5], [1, 0.2], [0, 1]], [tone]).build(), origin);
+    expectOutward(new Sculpt().at(3, 1, -2, 1.1, () => {}).at(3, 0, -2, 0.7, () => {}).box(-1, 1, -1, 1, -1, 1, tone).build(), origin);
+    const moved = new Sculpt();
+    moved.at(3, 1, -2, 1.1, () => moved.scaled(0, 0, 0, 2, 0.5, 1, () => moved.box(-1, 1, -1, 1, -1, 1, tone, { bottom: true })));
+    expectOutward(moved.build(), new THREE.Vector3(3, 1, -2));
+    const lid = new Sculpt().lid(outline(8, 1, 1), 1, 0, tone).build();
+    expectOutward(lid, new THREE.Vector3(0, -1, 0));
+  });
+
+  it('gives every model the colour, paint and tile attributes its material reads', () => {
+    const models = [
+      ...CITY_THEMES.flatMap((theme) => {
+        const spec = THEMES[theme];
+        return [...spec.archetypes.flatMap((a) => (a.parts ?? []).map((p) => partGeometry(p.kind, 4))), sourceRoofGeometry(spec.sourceRoof, 4), boatGeometry(spec.boat), depotGeometry(spec.terminal)];
+      }),
+      townWallGeometry('eastern'),
+      townWallGeometry('western'),
+      merlonGeometry(),
+    ];
+    for (const g of models) {
+      const n = g.getAttribute('position').count;
+      expect(n).toBeGreaterThan(0);
+      for (const name of ['color', 'atlasPaint', 'atlasTiled']) expect(g.getAttribute(name).count).toBe(n);
+      g.dispose();
+    }
+  });
+});
+
+describe('light models', () => {
+  it('match the fine ones in outline and height, so nothing jumps as they change', () => {
+    const measure = (g: THREE.BufferGeometry) => {
+      g.computeBoundingBox();
+      const size = g.boundingBox!.clone(),
+        triangles = (g.index?.count ?? g.getAttribute('position').count) / 3;
+      g.dispose();
+      return { size, triangles };
+    };
+    const seen = new Set<string>();
+    for (const theme of CITY_THEMES)
+      for (const a of THEMES[theme].archetypes)
+        for (const part of a.parts ?? [])
+          for (const sides of CORNER_PARTS.has(part.kind) || FRONT_PARTS.has(part.kind) ? ([4] as const) : new Set(a.tiers.map((t) => t.sides))) {
+            const key = `${part.kind}-${sides}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const fine = measure(partGeometry(part.kind, sides, true)),
+              light = measure(partGeometry(part.kind, sides, false));
+            expect(light.triangles, key).toBeLessThanOrEqual(fine.triangles);
+            // A light model draws below 16 pixels per unit: a tenth of a part is under half a pixel.
+            for (const axis of ['x', 'y', 'z'] as const) {
+              expect(Math.abs(light.size.max[axis] - fine.size.max[axis]), `${key} max ${axis}`).toBeLessThanOrEqual(0.12);
+              expect(Math.abs(light.size.min[axis] - fine.size.min[axis]), `${key} min ${axis}`).toBeLessThanOrEqual(0.12);
+            }
+          }
+    expect(seen.size).toBeGreaterThan(18);
+  });
+});
+
+describe('role roofs', () => {
+  const extent = (g: THREE.BufferGeometry) => {
+    g.computeBoundingBox();
+    const b = g.boundingBox!;
+    g.dispose();
+    return b;
+  };
+  /** Widest reach from the axis within `slack` of a roof's highest point, ignoring thin masts. */
+  const widthAt = (g: THREE.BufferGeometry, y: number) => {
+    const p = g.getAttribute('position');
+    let r = 0;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) >= y) r = Math.max(r, Math.hypot(p.getX(i), p.getZ(i)));
+    g.dispose();
+    return r;
+  };
+
+  it('keeps every role readable by shape, and clear of the missing-value cross', () => {
+    for (const theme of CITY_THEMES) {
+      const style = THEMES[theme].sourceRoof;
+      for (const sides of [4, 8, 12] as const) {
+        // Source: the one roof that rises to a point; only a thin mast passes the cross at 0.3.
+        expect(widthAt(sourceRoofGeometry(style, sides), 0.28)).toBeLessThan(0.02);
+        expect(widthAt(sourceRoofGeometry(style, sides), 0.2)).toBeLessThan(0.2);
+        expect(extent(sourceRoofGeometry(style, sides)).max.y).toBeGreaterThan(0.25);
+      }
+      // Test and kiosk roofs end in a flat top under the source roof's point.
+      expect(widthAt(roleRoofGeometry('test', style), 0.095)).toBeGreaterThan(0.25);
+      for (const role of ['test', 'config', 'opaque', 'declaration', 'asset'] as const) expect(extent(roleRoofGeometry(role, style)).max.y).toBeLessThan(0.2);
+      expect(extent(roleRoofGeometry('declaration', style)).max.y).toBeLessThan(0.05);
+    }
+  });
+
+  it('covers the wall top or stands inside it, so no slope dips under the body and shows it through', () => {
+    // The body's lid is 0.1 under a roof's origin, and 0.44 wide where the roof is fitted 1:1.
+    for (const theme of CITY_THEMES) {
+      const spec = THEMES[theme];
+      const fits = spec.archetypes.map((a) => a.roof ?? 1);
+      const g = sourceRoofGeometry(spec.sourceRoof, 4).applyMatrix4(new THREE.Matrix4().makeRotationY(Math.PI / 4));
+      g.computeBoundingBox();
+      const edge = g.boundingBox!.max.x;
+      const roof = new THREE.Mesh(g, new THREE.MeshBasicMaterial());
+      const ray = new THREE.Raycaster();
+      for (const fit of fits) {
+        // Set wholly inside its battlements, a roof stands on the lid as on a terrace.
+        if (edge * fit <= 0.44) continue;
+        for (const along of [-0.9, -0.5, 0, 0.5, 0.9]) {
+          ray.set(new THREE.Vector3(0.43 / fit, 1, (0.43 * along) / fit), new THREE.Vector3(0, -1, 0));
+          expect(ray.intersectObject(roof)[0]!.point.y).toBeGreaterThan(-0.1);
+        }
+      }
+      g.dispose();
+    }
+  });
+});
+
+describe('modelled balconies', () => {
+  it('line up with the storeys the facade shader draws, and switch its painted ones off', () => {
+    // 0.3 is a punched window's bay height: 12 storeys in a 3.6 wall, in rows of four.
+    expect(windowRows(WINDOW.punched, 3.6)).toBe(12);
+    expect(windowRows(WINDOW.punched, 0.1)).toBe(1);
+    expect(windowRows(WINDOW.curtain, 2.6)).toBe(10);
+    expect(BALCONY_ROWS).toBe(4);
+    // The flag must not collide with any ground-storey kind.
+    for (const theme of CITY_THEMES) for (const a of THEMES[theme].archetypes) expect(a.base ?? 0).toBeLessThan(REAL_BALCONIES);
+    expect(FINE_PARTS.has('balcony')).toBe(true);
   });
 });
 

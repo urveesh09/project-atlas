@@ -349,15 +349,18 @@ ${
   });
 }
 
-/** Tile courses and ridge seams on pitched roofs, from their object-space shape. */
+/**
+ * Tile courses and ridge seams on pitched roofs, from their object-space shape. Only faces
+ * whose `atlasTiled` attribute is 1 take them: fascias, ridges, glass and finials stay plain.
+ */
 export function withTiles(material: THREE.Material, courses: number, ridges: number, surfaces: SurfaceUniforms | null = null) {
   chain(material, `tiles-${courses}-${ridges}${surfaces ? '-baked' : ''}`, (shader) => {
     if (surfaces) Object.assign(shader.uniforms, surfaces);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vAtlasRoof;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvAtlasRoof = position;`);
+      .replace('#include <common>', `#include <common>\nattribute float atlasTiled;\nvarying vec3 vAtlasRoof;\nvarying float vAtlasTiled;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvAtlasRoof = position;\nvAtlasTiled = atlasTiled;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vAtlasRoof;\n${surfaces ? SURFACE_DECL : ''}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vAtlasRoof;\nvarying float vAtlasTiled;\n${surfaces ? SURFACE_DECL : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -382,10 +385,10 @@ ${
   vec3 atlasS = textureGrad(atlasSurfaces, vec3(atlasT * atlasR, ${SURFACE.roof}.0), atlasTdx * atlasR, atlasTdy * atlasR).rgb;
   surface = mix(surface, atlasS.r * 2.0, atlasSurfacesReady);
   atlasSN = (atlasS.gb * 2.0 - 1.0) * atlasSurfacesReady;
-  atlasRelief = 1.0 - step(0.5, max(abs(atlasTdx.x), abs(atlasTdy.x)));`
+  atlasRelief = (1.0 - step(0.5, max(abs(atlasTdx.x), abs(atlasTdy.x)))) * step(0.5, vAtlasTiled);`
     : ''
 }
-  diffuseColor.rgb *= surface;
+  diffuseColor.rgb *= mix(1.0, surface, step(0.5, vAtlasTiled));
 }`,
       );
     if (surfaces)
@@ -404,5 +407,36 @@ if (atlasRelief > 0.5) {
   normal = normalize(tT * (b.x * sc) + tB * (b.y * sc) + normal * sqrt(max(0.05, 1.0 - dot(b, b))));
 }`,
       );
+  });
+}
+
+/**
+ * Ribs of glazed tile across a town wall's coping, on faces whose `atlasTiled` attribute is 1.
+ * They repeat along the wall in world units, however long its segment is stretched.
+ */
+export function withRibs(material: THREE.Material, pitch: number) {
+  chain(material, `ribs-${pitch}`, (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute float atlasTiled;\nvarying vec2 vAtlasRib;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vAtlasRib = vec2(position.x * length(instanceMatrix[0].xyz) / ${pitch.toFixed(3)}, atlasTiled);
+#else
+vAtlasRib = vec2(position.x / ${pitch.toFixed(3)}, atlasTiled);
+#endif`,
+      );
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vAtlasRib;`).replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+{
+  float across = fract(vAtlasRib.x);
+  float width = max(fwidth(vAtlasRib.x), 1e-4);
+  // A round cover tile, lit along its crest, between two shadowed gutters.
+  float rib = 0.62 + 0.5 * sqrt(max(0.0, 1.0 - pow(abs(across - 0.5) * 2.0, 2.0)));
+  diffuseColor.rgb *= mix(1.0, rib, step(0.5, vAtlasRib.y) * (1.0 - smoothstep(0.25, 0.6, width)));
+}`,
+    );
   });
 }

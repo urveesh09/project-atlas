@@ -275,8 +275,11 @@ export function roadMarkMaterial(): THREE.MeshLambertMaterial {
       '#include <color_fragment>',
       `#include <color_fragment>
 {
-  float bars = step(2.5, vAtlasMark.z);
-  float along = mod(vAtlasMark.z, 2.0) > 0.5 ? vAtlasMark.x : vAtlasMark.y;
+  // The kind is constant over a mark but arrives interpolated (3.9999 for 4): round it, or
+  // neighbouring pixels disagree about the axis and the paint breaks into speckle.
+  float kind = floor(vAtlasMark.z + 0.5);
+  float bars = step(2.5, kind);
+  float along = mod(kind, 2.0) > 0.5 ? vAtlasMark.x : vAtlasMark.y;
   float cycles = along * mix(1.6, 4.0, bars);
   float duty = mix(0.55, 0.5, bars);
   float width = max(fwidth(cycles), 1e-4);

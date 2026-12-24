@@ -6,47 +6,42 @@ import { districtColor, facadeColor, lensValue, type CityBuilding, type CityData
 import type { Rect } from '@atlas/schema';
 import { EDGE_COLORS, edgeClass, type OverlayResult } from './overlay';
 import {
-  CORNER_PARTS,
-  FIXED_PARTS,
+  BOAT_PAINTS,
+  REAL_BALCONIES,
+  VEHICLE_KINDS,
   archetypeGeometry,
-  bridgeGeometry,
   buildingStyle,
   cityDecor,
-  cornerGeometry,
-  depotEaveGeometry,
   districtFamily,
   facadeMaterial,
-  setFacadeTexture,
-  gableGeometry,
-  gateGeometry,
   groundLevel,
-  lampGeometry,
-  lotusGeometry,
-  partGeometry,
-  pavilionRoofGeometry,
+  setFacadeTexture,
   topExtent,
   treeGeometry,
   vehicleGeometry,
-  withPaintMask,
-  VEHICLE_KINDS,
-  boatGeometry,
-  BOAT_PAINTS,
-  type Circuit,
   wallAt,
+  windowRows,
+  withPaintMask,
+  type Circuit,
 } from './architecture';
-import { THEMES, type Archetype, type CityTheme, type PartKind, type ThemeSpec } from './themes';
+import { BALCONY_ROWS, CORNER_PARTS, FINE_PARTS, FINE_PLOTS, FIXED_PARTS, FRONT_PARTS, PART_REACH, partGeometry } from './parts';
+import { TOWN_WALL_HEIGHT, boatGeometry, bridgeGeometry, cornerGeometry, depotGeometry, gateGeometry, lampGeometry, lotusGeometry, merlonGeometry, townWallGeometry } from './props';
+import { roleRoofGeometry, sourceRoofGeometry } from './roofs';
+import { fixed } from './sculpt';
+import { THEMES, type Archetype, type CityTheme, type PartKind, type SpanPart, type ThemeSpec } from './themes';
 import { mistTexture, sceneryGeometry, skyDome } from './atmosphere';
 import { circuitMaterial, cloudLayer, foliageMaterial, roadMarkMaterial, waterMaterial, type Clock } from './living';
 import { OCCLUDER_STRIDE, occlusionGrid, type OcclusionGrid } from './occlusion';
 import { OcclusionBaker, type BakeWorker } from './baker';
 import { loadRooms, loadSurfaces, loadWalls, neutralRooms, neutralSurfaces, neutralWalls } from './walls';
-import { COVER, PAVE, detailTexture, fieldUniforms, withCover, withOcclusion, withPaving, withTiles, type FieldUniforms, type PavingStyle, type SurfaceUniforms } from './shading';
+import { COVER, PAVE, detailTexture, fieldUniforms, withCover, withOcclusion, withPaving, withRibs, withTiles, type FieldUniforms, type PavingStyle, type SurfaceUniforms } from './shading';
 
 const center = (r: Rect) => new THREE.Vector3((r.x + r.width / 2) / 100, 0, (r.z + r.depth / 2) / 100);
 const color = new THREE.Color();
 const matrix = new THREE.Matrix4();
 const rotation = new THREE.Matrix4();
 const scaling = new THREE.Matrix4();
+const turned = new THREE.Matrix4();
 const white = new THREE.Color('#e9e4d7');
 /** Bodies start inside the plinth so no block step leaves a gap; tops stay at 0.35 + height. */
 const BODY_BASE = 0.06;
@@ -77,19 +72,47 @@ type Shadows = 'none' | 'cast' | 'receive' | 'both';
 
 const ROLES = ['source', 'test', 'declaration', 'config', 'asset', 'opaque'] as const;
 /** Accent parts take a darker shade of the lens colour, so a whole building reads as one hue. */
-const PART_SHADE: Partial<Record<PartKind, number>> = { eave: 0.56, band: 0.8, crenel: 0.9, turret: 0.9, pinnacle: 0.85, chimney: 0.72 };
-/** World height of each accent part. */
-const PART_HEIGHT: Record<PartKind, number> = {
+const PART_SHADE: Partial<Record<PartKind, number>> = {
+  eave: 0.56,
+  band: 0.8,
+  crenel: 0.9,
+  crown: 0.86,
+  piers: 0.94,
+  spine: 0.96,
+  buttress: 0.86,
+  colonnade: 0.7,
+  balcony: 0.95,
+  canopy: 0.8,
+  porch: 0.8,
+  oriel: 0.92,
+  turret: 0.9,
+  pinnacle: 0.85,
+  chimney: 0.85,
+};
+/** World height of each accent part; front parts are built in world units, and spans are fitted. */
+const PART_HEIGHT: Record<Exclude<PartKind, SpanPart>, number> = {
   eave: 0.26,
   band: 0.07,
   crenel: 0.3,
+  crown: 0.17,
   platform: 0.2,
   terrace: 0.36,
+  canopy: 1,
+  porch: 1,
+  oriel: 1,
   turret: 0.85,
   pinnacle: 0.55,
   chimney: 0.32,
   rooftop: 0.15,
 };
+/** The top eave sits this far under the wall's top, so the role roof reads as a roof of its own. */
+const TOP_EAVE = 0.4;
+/** Height of an `oriel`, which must fit on one tier. */
+const ORIEL_HEIGHT = 0.57;
+/** Rendered pixels per world unit from which fine parts are drawn; below it they are specks. */
+const FINE_SCALE = 5;
+/** Rendered pixels per world unit from which parts show their fine models: an eave is 0.26 high. */
+const CLOSE_SCALE = 16;
 /** Corner parts: inset of the corner (fraction of the top half-extent), footprint and base below the top. */
 const CORNER_FIT: Partial<Record<PartKind, { inset: number; size: number; drop: number }>> = {
   turret: { inset: 0.92, size: 0.24, drop: 0.62 },
@@ -123,6 +146,21 @@ const GUARD_FLOOR = 0.5;
  */
 const SAMPLE_EVERY = 15;
 const GPU_BUDGET_MS = 11;
+
+/** One accent part of one building, in the building's own frame before its footprint is applied. */
+interface Placement {
+  key: string;
+  kind: PartKind;
+  /** World height of its foot, and its height. */
+  y: number;
+  h: number;
+  hx: number;
+  hz: number;
+  ox: number;
+  oz: number;
+  /** Turn about the vertical, on top of the building's own. */
+  turn: number;
+}
 
 interface GpuTimer {
   gl: WebGL2RenderingContext;
@@ -186,6 +224,8 @@ export interface ViewHistory {
 /** An instanced batch that grows on demand; `styled` batches carry a per-instance style buffer. */
 interface Growable {
   geometry: THREE.BufferGeometry;
+  /** The light model of a part, drawn below `CLOSE_SCALE`; none where there is only one. */
+  light?: THREE.BufferGeometry;
   material: THREE.Material;
   mesh: THREE.InstancedMesh;
   styled: boolean;
@@ -217,7 +257,7 @@ export class CityRenderer {
   private readonly materials = new Set<THREE.Material>();
   private readonly textures = new Set<THREE.Texture>();
   private readonly instances = new Set<THREE.InstancedMesh>();
-  private readonly roofs = new Map<(typeof ROLES)[number], THREE.InstancedMesh>();
+  private readonly roofs = new Map<string, THREE.InstancedMesh>();
   private readonly spec: ThemeSpec;
   private readonly archetypes: readonly Archetype[];
   private readonly facade: THREE.Material;
@@ -228,6 +268,8 @@ export class CityRenderer {
   /** Accent part batches by `kind-sides`, and per-frame part instances for recolouring. */
   private readonly parts = new Map<string, Growable>();
   private partList: Growable[] = [];
+  /** Parts drawn only close up (`FINE_SCALE`). */
+  private readonly fineParts: Growable[] = [];
   private partOwner = new Int32Array(0);
   private partBatch = new Uint8Array(0);
   private partSlot = new Int32Array(0);
@@ -250,6 +292,8 @@ export class CityRenderer {
   private readonly animated: boolean;
   /** Low detail, chosen by the viewer or forced by a software renderer. */
   private readonly lite: boolean;
+  /** Fine models, for a city of at most `FINE_PLOTS` files on a full-detail device. */
+  private readonly fine: boolean;
   private ambientFrame = 0;
   private lastAmbient = 0;
   /** Ambient frames yield to the rest of the page until this time (ms). */
@@ -370,6 +414,7 @@ export class CityRenderer {
     this.gpuRenderer = info ? gpu : 'unknown';
     this.lite = lowQuality || /swiftshader|llvmpipe|software|microsoft basic/i.test(gpu);
     const lite = this.lite;
+    this.fine = !lite && city.plotCount <= FINE_PLOTS;
     this.shadowsOn = !lite;
     this.fullRatio = this.ratio = Math.min(devicePixelRatio || 1, lite ? 1 : 1.5);
     this.renderer.setPixelRatio(this.ratio);
@@ -660,8 +705,7 @@ export class CityRenderer {
       }
       // Traffic and boats move in the vertex shader, so their instance matrices stay identity
       // and they are never culled by a bounding volume that does not follow them.
-      const circuits = this.ownMaterial(circuitMaterial(this.clock));
-      const circuit = (geometry: THREE.BufferGeometry, list: readonly Circuit[], paints: readonly string[], scale: number, bob: number, material = circuits) => {
+      const circuit = (geometry: THREE.BufferGeometry, list: readonly Circuit[], paints: readonly string[], scale: number, bob: number, material: THREE.Material) => {
         const mesh = this.batch(this.ownGeometry(geometry.scale(scale, scale, scale)), material, list.length);
         const loop = new Float32Array(list.length * 4),
           run = new Float32Array(list.length * 4);
@@ -681,7 +725,8 @@ export class CityRenderer {
         const driving = this.ownMaterial(withPaintMask(circuitMaterial(this.clock)));
         for (const [kind, list] of byVehicleKind(decor.traffic)) this.traffic.push(circuit(vehicleGeometry(true, kind), list, this.spec.vehicles, 1, 0, driving));
       }
-      if (decor.boats.length) circuit(boatGeometry(), decor.boats, BOAT_PAINTS, 1.5, 0.03);
+      // Instance paint tints the sails; hulls keep their own colours.
+      if (decor.boats.length) circuit(boatGeometry(this.spec.boat), decor.boats, BOAT_PAINTS, 1.5, 0.03, this.ownMaterial(withPaintMask(circuitMaterial(this.clock))));
     }
     const waters = [...decor.ponds, ...decor.pools];
     if (waters.length) {
@@ -711,24 +756,12 @@ export class CityRenderer {
     // Fantasy styles wall each package like a town: segments, a cap or merlons, corner towers.
     if (this.spec.walls !== 'none') {
       const eastern = this.spec.walls === 'eastern';
-      const wallHeight = eastern ? 0.26 : 0.3;
-      const segments = this.batch(
-        box,
-        this.ownMaterial(new THREE.MeshLambertMaterial({ color: eastern ? '#b4553f' : '#b5ad9d' })),
-        decor.walls.length,
-        'both',
-      );
-      decor.walls.forEach((s, i) =>
-        segments.setMatrixAt(i, matrix.makeScale(s.length, wallHeight, 0.13).premultiply(rotation.makeRotationY(s.rotation)).setPosition(s.x, s.y, s.z)),
-      );
+      const stoned = coloured();
+      if (eastern && !lite) withRibs(stoned, 0.09);
+      const segments = this.batch(this.ownGeometry(townWallGeometry(this.spec.walls)), stoned, decor.walls.length, 'both');
+      decor.walls.forEach((s, i) => segments.setMatrixAt(i, matrix.makeScale(s.length, 1, 1).premultiply(rotation.makeRotationY(s.rotation)).setPosition(s.x, s.y, s.z)));
       this.finish(segments);
-      if (eastern) {
-        const caps = this.batch(box, this.ownMaterial(new THREE.MeshLambertMaterial({ color: '#c8a24e' })), decor.walls.length, 'both');
-        decor.walls.forEach((s, i) =>
-          caps.setMatrixAt(i, matrix.makeScale(s.length + 0.06, 0.05, 0.22).premultiply(rotation.makeRotationY(s.rotation)).setPosition(s.x, s.y + wallHeight, s.z)),
-        );
-        this.finish(caps);
-      } else if (!lite) {
+      if (!eastern && !lite) {
         const teeth: { x: number; y: number; z: number; rotation: number }[] = [];
         for (const s of decor.walls) {
           // Merlons are bounded too; walls past the budget keep a plain parapet.
@@ -738,14 +771,10 @@ export class CityRenderer {
             dz = -Math.sin(s.rotation);
           for (let k = 0; k < n; k++) {
             const t = (k + 0.5) * (s.length / n) - s.length / 2;
-            teeth.push({ x: s.x + dx * t, y: s.y + wallHeight, z: s.z + dz * t, rotation: s.rotation });
+            teeth.push({ x: s.x + dx * t, y: s.y + TOWN_WALL_HEIGHT, z: s.z + dz * t, rotation: s.rotation });
           }
         }
-        const merlons = this.batch(box, this.ownMaterial(new THREE.MeshLambertMaterial({ color: '#b5ad9d' })), teeth.length, 'cast');
-        teeth.forEach((m, i) =>
-          merlons.setMatrixAt(i, matrix.makeScale(0.17, 0.1, 0.15).premultiply(rotation.makeRotationY(m.rotation)).setPosition(m.x, m.y, m.z)),
-        );
-        this.finish(merlons);
+        place(this.batch(this.ownGeometry(merlonGeometry()), coloured(), teeth.length, 'cast'), teeth);
       }
       place(this.batch(this.ownGeometry(cornerGeometry(this.spec.walls)), coloured(), decor.corners.length, 'both'), decor.corners);
       place(this.batch(this.ownGeometry(gateGeometry(this.spec.walls)), coloured(), decor.gates.length, 'both'), decor.gates);
@@ -783,49 +812,42 @@ export class CityRenderer {
     if (rooms) loadRooms(undefined, this.abort.signal).then(arrive('rooms'), () => {});
     if (this.field) withOcclusion(this.facade, this.field, true);
     for (const a of this.archetypes) this.bodies.push(this.growable(this.ownGeometry(archetypeGeometry(a)), this.facade, true, 'both', true));
-    // Lens-shaded accents (eaves, bands, battlements; corner parts carry dark caps per vertex),
-    // stone bases and grey rooftop plant.
-    const accent = this.ownMaterial(new THREE.MeshLambertMaterial({ flatShading: true }));
-    const capped = this.ownMaterial(new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true }));
-    const stone = this.ownMaterial(new THREE.MeshLambertMaterial({ color: this.spec.platform, flatShading: true }));
-    const plant = this.ownMaterial(new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true }));
+    // Accents take the lens colour where their vertices say so (`atlasPaint`); slate, glass and
+    // brick on the same part keep their own. Bases are in the style's stone, plant in steel.
+    const modelled = (colour?: string) => new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true, ...(colour ? { color: colour } : {}) });
+    const accent = this.ownMaterial(withPaintMask(modelled()));
+    const tiles = this.ownMaterial(withPaintMask(modelled()));
+    if (this.fine) withTiles(tiles, 5, 84, surfaces);
+    const stone = this.ownMaterial(modelled(this.spec.platform));
+    const plant = this.ownMaterial(modelled());
     for (const a of this.archetypes)
       for (const part of a.parts ?? []) {
-        const single = FIXED_PARTS.has(part.kind) || CORNER_PARTS.has(part.kind);
-        for (const sides of single ? ([4] as const) : ([...new Set(a.tiers.map((t) => t.sides))] as const)) {
+        const fine = FINE_PARTS.has(part.kind);
+        if (fine && !this.fine) continue;
+        for (const sides of this.partSides(a, part.kind)) {
           const key = `${part.kind}-${sides}`;
           if (this.parts.has(key)) continue;
-          const material = part.kind === 'rooftop' ? plant : FIXED_PARTS.has(part.kind) ? stone : CORNER_PARTS.has(part.kind) ? capped : accent;
-          this.parts.set(key, this.growable(this.ownGeometry(partGeometry(part.kind, sides)), material, false, 'both', !FIXED_PARTS.has(part.kind)));
+          const material = part.kind === 'rooftop' ? plant : FIXED_PARTS.has(part.kind) ? stone : part.kind === 'eave' ? tiles : accent;
+          const batch = this.growable(this.ownGeometry(partGeometry(part.kind, sides, this.fine)), material, false, fine ? 'receive' : 'both', !FIXED_PARTS.has(part.kind));
+          if (this.fine) batch.light = this.ownGeometry(partGeometry(part.kind, sides, false));
+          this.parts.set(key, batch);
+          if (fine) this.fineParts.push(batch);
         }
       }
     this.partList = [...this.parts.values()];
-    // Role silhouettes share geometry; no per-building light, label or material.
-    for (const role of ROLES) {
-      const shape =
-        role === 'source'
-          ? this.spec.sourceRoof === 'pavilion'
-            ? pavilionRoofGeometry()
-            : new THREE.ConeGeometry(0.68, 0.44, 4)
-          : role === 'test'
-            ? new THREE.CylinderGeometry(0.45, 0.45, 0.24, 6)
-            : role === 'asset'
-              ? new THREE.ConeGeometry(0.46, 0.3, 8)
-              : new THREE.BoxGeometry(
-                  role === 'config' ? 0.6 : 0.93,
-                  role === 'declaration' ? 0.08 : 0.16,
-                  role === 'config' ? 0.6 : 0.93,
-                );
-      const roofMaterial = this.ownMaterial(
-        new THREE.MeshLambertMaterial({
-          color: role === 'test' ? this.spec.roofs.test : role === 'source' ? this.spec.roofs.source : this.spec.roofs.other,
-        }),
-      );
-      if (role === 'source' && !lite) withTiles(roofMaterial, this.spec.sourceRoof === 'pavilion' ? 40 : 30, this.spec.sourceRoof === 'pavilion' ? 56 : 44, surfaces);
-      const roof = this.batch(this.ownGeometry(shape), roofMaterial, capacity, 'both');
+    // Role silhouettes share geometry; no per-building light, label or material. A source roof
+    // follows the plan of the tower under it, so each outline in the style has its own.
+    const roofing = this.ownMaterial(modelled());
+    if (!lite && this.spec.sourceRoof !== 'lantern') withTiles(roofing, this.spec.sourceRoof === 'pavilion' ? 40 : 34, this.spec.sourceRoof === 'pavilion' ? 56 : 44, surfaces);
+    const addRoof = (key: string, geometry: THREE.BufferGeometry) => {
+      const roof = this.batch(this.ownGeometry(geometry), roofing, capacity, 'both');
       roof.count = 0;
-      this.roofs.set(role, roof);
-    }
+      this.roofs.set(key, roof);
+    };
+    for (const role of ROLES)
+      if (role === 'source')
+        for (const sides of new Set(this.archetypes.map((a) => a.tiers.at(-1)!.sides))) addRoof(`source-${sides}`, sourceRoofGeometry(this.spec.sourceRoof, sides, fixed(this.spec.roofs.source)));
+      else addRoof(role, roleRoofGeometry(role, this.spec.sourceRoof, fixed(role === 'test' ? this.spec.roofs.test : this.spec.roofs.other)));
     // Evidence marks keep the centred unit box they were positioned for.
     const centred = this.ownGeometry(new THREE.BoxGeometry(1, 1, 1));
     // Evidence marks are never fogged, so they read at any distance.
@@ -856,7 +878,7 @@ export class CityRenderer {
     this.scene.add(this.marker, this.overlayGroup);
     // Terminal anchors are fixed harbour depots; which packages a frame imports decides
     // which are shown.
-    this.terminals = this.batch(this.ownGeometry(this.depotGeometry()), coloured(), 51, 'both');
+    this.terminals = this.batch(this.ownGeometry(depotGeometry(this.spec.terminal)), coloured(), 51, 'both');
     this.packageLines = this.batch(
       this.ownGeometry(new THREE.CylinderGeometry(1, 1, 1, 6)),
       this.ownMaterial(new THREE.MeshBasicMaterial({ color: EDGE_COLORS.package, depthTest: false, fog: false })),
@@ -1016,7 +1038,7 @@ export class CityRenderer {
       return buildingStyle(b, family, this.theme);
     });
     // Size every batch first: bodies by archetype, parts by kind and outline at each storey.
-    const placements = buildings.map((b, i) => this.storeyParts(b, styles[i]!.archetype));
+    const placements = buildings.map((b, i) => this.storeyParts(b, styles[i]!.archetype, styles[i]!.windows));
     for (const g of [...this.bodies, ...this.partList]) g.used = 0;
     for (const style of styles) this.bodies[style.archetype]!.used++;
     for (const list of placements) for (const part of list) this.parts.get(part.key)!.used++;
@@ -1051,7 +1073,13 @@ export class CityRenderer {
         .premultiply(rotation)
         .setPosition(p.x, BODY_BASE, p.z);
       body.mesh.setMatrixAt(slot, matrix);
-      (body.geometry.getAttribute('atlasStyle') as THREE.InstancedBufferAttribute).setXYZW(slot, style.windows, style.variant, style.base, style.material);
+      (body.geometry.getAttribute('atlasStyle') as THREE.InstancedBufferAttribute).setXYZW(
+        slot,
+        style.windows,
+        style.variant,
+        style.base + (placements[i]!.some((part) => part.kind === 'balcony') ? REAL_BALCONIES : 0),
+        style.material,
+      );
       this.bodyBatch[i] = style.archetype;
       this.bodySlot[i] = slot;
       if (occluders) {
@@ -1063,15 +1091,16 @@ export class CityRenderer {
       for (const part of placements[i]!) {
         const batch = this.parts.get(part.key)!,
           n = batch.used++;
-        // Corner parts sit at an offset on the top (keeping their own square plan); outline
-        // parts follow the body's plan. Both turn with the body.
+        // Corner and front parts sit at an offset and keep their own plan; the others follow
+        // the body's. All turn with the body.
         const ox = part.ox * f,
           oz = part.oz * d,
           c = Math.cos(style.rotation),
-          sn = Math.sin(style.rotation);
+          sn = Math.sin(style.rotation),
+          own = CORNER_PARTS.has(part.kind) || FRONT_PARTS.has(part.kind);
         matrix
-          .makeScale(part.hx * f, PART_HEIGHT[part.kind], part.hz * (CORNER_PARTS.has(part.kind) ? f : d))
-          .premultiply(rotation)
+          .makeScale(part.hx * f, part.h, part.hz * (own ? f : d))
+          .premultiply(turned.makeRotationY(style.rotation + part.turn))
           .setPosition(p.x + ox * c + oz * sn, part.y, p.z - ox * sn + oz * c);
         batch.mesh.setMatrixAt(n, matrix);
         if (batch.tinted) {
@@ -1082,8 +1111,9 @@ export class CityRenderer {
         }
       }
       // The role roof is fitted to the archetype's top outline and turns with the body.
-      const roof = this.roofs.get(b.role)!;
-      const n = roofCounts.get(b.role) ?? 0;
+      const roofKey = b.role === 'source' ? `source-${archetype.tiers.at(-1)!.sides}` : b.role;
+      const roof = this.roofs.get(roofKey)!;
+      const n = roofCounts.get(roofKey) ?? 0;
       const [tx, tz] = topExtent(archetype),
         fit = (archetype.roof ?? 1) * f;
       matrix
@@ -1092,7 +1122,7 @@ export class CityRenderer {
         .premultiply(rotation)
         .setPosition(p.x, h + 0.45, p.z);
       roof.setMatrixAt(n, matrix);
-      roofCounts.set(b.role, n + 1);
+      roofCounts.set(roofKey, n + 1);
       const bounds = new THREE.Box3(new THREE.Vector3(p.x - 0.44, 0.35, p.z - 0.44), new THREE.Vector3(p.x + 0.44, h + 0.8, p.z + 0.44));
       const key = `${Math.floor(p.x / 8)}:${Math.floor(p.z / 8)}`;
       let cell = this.pickCells.get(key);
@@ -1110,8 +1140,8 @@ export class CityRenderer {
       if (g.styled) (g.geometry.getAttribute('atlasStyle') as THREE.InstancedBufferAttribute).needsUpdate = true;
       this.finish(g.mesh);
     }
-    for (const [role, roof] of this.roofs) {
-      roof.count = roofCounts.get(role) ?? 0;
+    for (const [key, roof] of this.roofs) {
+      roof.count = roofCounts.get(key) ?? 0;
       this.finish(roof);
     }
     this.placeTerminals(this.city.terminals);
@@ -1156,55 +1186,117 @@ export class CityRenderer {
     this.invalidate();
   }
 
+  /** The outlines a part is built for: the walls it wraps, or one of its own. */
+  private partSides(a: Archetype, kind: PartKind): readonly (4 | 8 | 12)[] {
+    if (FIXED_PARTS.has(kind) || CORNER_PARTS.has(kind) || FRONT_PARTS.has(kind) || kind === 'piers' || kind === 'spine' || kind === 'buttress' || kind === 'balcony') return [4];
+    if (kind === 'colonnade') return [a.tiers[0]!.sides];
+    if (kind === 'crown') return [a.tiers.at(-1)!.sides];
+    return [...new Set(a.tiers.map((t) => t.sides))];
+  }
+
   /**
    * Accent parts of one building: a base platform, storey eaves or bands at a fixed world
-   * spacing (so taller files gain storeys), and a top eave or battlement. Low detail keeps
-   * only base and top parts.
+   * spacing (so taller files gain storeys), parts that run up a tier, an entrance, and a top
+   * eave or battlement. Low detail keeps only base and top parts.
    */
-  private storeyParts(b: CityBuilding, archetype: number) {
+  private storeyParts(b: CityBuilding, archetype: number, windows: number): Placement[] {
     const a = this.archetypes[archetype]!;
-    const list: { key: string; kind: PartKind; y: number; hx: number; hz: number; ox: number; oz: number }[] = [];
+    const list: Placement[] = [];
     if (!a.parts) return list;
     const top = 0.35 + b.height,
       span = top - BODY_BASE,
       ground = groundLevel(this.districtDepth.get(b.districtId) ?? 1);
+    const wallAtY = (y: number) => wallAt(a, (y - BODY_BASE) / span);
+    /** A part wrapping `wall`, from `y` up to `y + h`. */
+    const wrap = (kind: PartKind, wall: { sides: 4 | 8 | 12; hx: number; hz: number }, y: number, h: number, reach: number) =>
+      list.push({ key: `${kind}-${wall.sides}`, kind, y, h, hx: wall.hx * reach, hz: wall.hz * reach, ox: 0, oz: 0, turn: 0 });
+    /** A part of its own size against the front or back wall. */
+    const front = (kind: PartKind, y: number, back: boolean) => {
+      const wall = wallAtY(y),
+        face = wall.sides === 4 ? wall.hz : wall.hz * Math.cos(Math.PI / wall.sides);
+      list.push({ key: `${kind}-4`, kind, y, h: 1, hx: 1, hz: 1, ox: 0, oz: back ? -face : face, turn: back ? Math.PI : 0 });
+    };
+    let floor = ground;
     for (const part of a.parts) {
-      if (part.kind === 'platform' || part.kind === 'terrace') {
+      const { kind } = part;
+      if (FINE_PARTS.has(kind) && !this.fine) continue;
+      if (kind === 'platform' || kind === 'terrace') {
         const wall = wallAt(a, 0),
-          reach = part.kind === 'terrace' ? 1.55 : 1.4,
-          cap = part.kind === 'terrace' ? 0.7 : 0.66;
-        list.push({ key: `${part.kind}-4`, kind: part.kind, y: ground - 0.02, hx: Math.min(cap, wall.hx * reach), hz: Math.min(cap, wall.hz * reach), ox: 0, oz: 0 });
+          reach = kind === 'terrace' ? 1.55 : 1.4,
+          cap = kind === 'terrace' ? 0.7 : 0.66;
+        const h = PART_HEIGHT[kind];
+        list.push({ key: `${kind}-4`, kind, y: ground - 0.02, h, hx: Math.min(cap, wall.hx * reach), hz: Math.min(cap, wall.hz * reach), ox: 0, oz: 0, turn: 0 });
+        floor = ground - 0.02 + h * (kind === 'terrace' ? 0.86 : 1);
         continue;
       }
-      const fit = CORNER_FIT[part.kind];
+      if (kind === 'canopy' || kind === 'porch') {
+        front(kind, ground, false);
+        continue;
+      }
+      if (kind === 'oriel') {
+        // One above another up the front and back, each on a single tier.
+        for (let y = ground + (part.from ?? 1); y + ORIEL_HEIGHT < top - 0.1 && list.length < MAX_STOREY_PARTS * 2; y += part.every ?? 2)
+          if (wallAtY(y).hz === wallAtY(y + ORIEL_HEIGHT).hz) for (const back of [false, true]) front(kind, y, back);
+        continue;
+      }
+      if (kind === 'colonnade') {
+        // From the platform to just inside the lowest eave.
+        const eave = a.parts.find((other) => other.kind === 'eave');
+        const lowest = eave?.every && ground + (eave.from ?? eave.every) < top - TOP_EAVE - 0.35 ? ground + (eave.from ?? eave.every) : top - TOP_EAVE;
+        const h = lowest + 0.035 - floor;
+        if (h > 0.15) wrap(kind, wallAt(a, 0), floor, h, PART_REACH.colonnade!);
+        continue;
+      }
+      if (kind === 'piers' || kind === 'spine' || kind === 'buttress' || kind === 'balcony') {
+        for (const tier of a.tiers) {
+          const y0 = BODY_BASE + tier.y0 * span,
+            height = (tier.y1 - tier.y0) * span,
+            wall = { sides: tier.sides, hx: tier.hx, hz: tier.hz };
+          // Thin tiers are slabs and cornices, which stay plain.
+          if (tier.sides !== 4 || tier.y1 - tier.y0 < 0.05) continue;
+          if (kind === 'buttress') {
+            if (tier === a.tiers[0]) wrap(kind, wall, y0, height * 0.88, PART_REACH.buttress!);
+          } else if (kind === 'balcony') {
+            // Slabs sit just under the windows the facade shader draws for these storeys.
+            const rows = windowRows(windows, height),
+              pitch = height / rows;
+            for (let row = tier.y0 === 0 ? Math.ceil(0.5 / pitch) : 0; row + BALCONY_ROWS <= rows; row += BALCONY_ROWS) wrap(kind, wall, y0 + (row + 0.1) * pitch, pitch * BALCONY_ROWS, PART_REACH.balcony!);
+          } else wrap(kind, wall, y0, height + (kind === 'spine' && tier.y1 < 1 ? 0.06 : 0.015), PART_REACH[kind]!);
+        }
+        continue;
+      }
+      const fit = CORNER_FIT[kind];
       if (fit) {
         // Corner furniture needs a square top; a diagonal pair or all four corners.
         const wall = wallAt(a, 1);
-        if (wall.sides !== 4) continue;
+        // A source roof covers the whole top, so rooftop plant would only poke through it.
+        if (wall.sides !== 4 || (kind === 'rooftop' && b.role === 'source')) continue;
         const corners = part.corners === 2 ? [[1, 1], [-1, -1]] : [[1, 1], [-1, 1], [-1, -1], [1, -1]];
         for (const [sx, sz] of corners)
           list.push({
-            key: `${part.kind}-4`,
-            kind: part.kind,
+            key: `${kind}-4`,
+            kind,
             y: top - fit.drop,
+            h: PART_HEIGHT[kind],
             hx: fit.size,
             hz: fit.size,
             ox: sx! * wall.hx * fit.inset,
             oz: sz! * wall.hz * fit.inset,
+            turn: 0,
           });
         continue;
       }
-      const heights: number[] = [];
-      if (part.every && !this.lite)
-        for (let y = ground + (part.from ?? part.every); y < top - 0.45 && heights.length < MAX_STOREY_PARTS; y += part.every)
-          heights.push(y);
-      if (part.top) heights.push(top - (part.kind === 'crenel' ? 0.12 : 0.2));
-      for (const y of heights) {
-        const wall = wallAt(a, (y - BODY_BASE) / span);
-        // Eave outlines meet the wall at 0.7 of their reach; bands and crenels overhang slightly.
-        const reach = part.kind === 'eave' ? 1 / 0.7 : (part.overhang ?? (part.kind === 'crenel' ? 1.04 : 1.08));
-        list.push({ key: `${part.kind}-${wall.sides}`, kind: part.kind, y, hx: wall.hx * reach, hz: wall.hz * reach, ox: 0, oz: 0 });
+      if (kind === 'crown') {
+        wrap(kind, wallAt(a, 1), top - 0.04, PART_HEIGHT.crown, PART_REACH.crown!);
+        continue;
       }
+      const heights: number[] = [];
+      const topmost = kind === 'eave' ? TOP_EAVE : 0.12;
+      if (part.every && !this.lite)
+        for (let y = ground + (part.from ?? part.every); y < top - (kind === 'eave' ? TOP_EAVE + 0.35 : 0.45) && heights.length < MAX_STOREY_PARTS; y += part.every)
+          heights.push(y);
+      if (part.top) heights.push(top - topmost);
+      for (const y of heights) wrap(kind, wallAtY(y), y, PART_HEIGHT[kind], part.overhang ?? PART_REACH[kind] ?? 1.08);
     }
     return list;
   }
@@ -1231,33 +1323,6 @@ export class CityRenderer {
     g.mesh.dispose();
     g.mesh = this.batch(g.geometry, g.material, capacity, shadows);
     g.mesh.count = 0;
-  }
-
-  /** One harbour depot in local space: a pier into the water, a shed and its roof. */
-  private depotGeometry(): THREE.BufferGeometry {
-    const depot = this.spec.terminal;
-    const roof = depot.eaved
-      ? depotEaveGeometry().scale(0.78, 0.34, 0.56).translate(0, 0.42, 0)
-      : gableGeometry().scale(1.25, 0.3, 0.9).translate(0, 0.52, 0);
-    const parts: [THREE.BufferGeometry, string][] = [
-      [new THREE.BoxGeometry(1.4, 0.14, 1.9).translate(0, -0.05, 0), depot.pier],
-      [new THREE.BoxGeometry(1.15, 0.5, 0.8).translate(0, 0.27, 0), depot.shed],
-      [roof, depot.roof],
-    ];
-    const flat = parts.map(([g, tint]) => {
-      const f = g.index ? g.toNonIndexed() : g.clone();
-      g.dispose();
-      for (const name of Object.keys(f.attributes)) if (name !== 'position') f.deleteAttribute(name);
-      f.computeVertexNormals();
-      const c = new THREE.Color(tint),
-        n = f.getAttribute('position').count,
-        values = new Float32Array(n * 3);
-      for (let k = 0; k < n; k++) values.set([c.r, c.g, c.b], k * 3);
-      return f.setAttribute('color', new THREE.BufferAttribute(values, 3));
-    });
-    const merged = mergeGeometries(flat);
-    for (const f of flat) f.dispose();
-    return merged;
   }
 
   /** Harbour depots at the external terminals, each facing the island. */
@@ -1410,6 +1475,9 @@ export class CityRenderer {
     const rendered = ppu * this.ratio;
     const near = rendered >= 2;
     for (const roof of this.roofs.values()) roof.visible = near;
+    for (const part of this.fineParts) part.mesh.visible = rendered >= FINE_SCALE;
+    // Instances are shared, so a part changes model by swapping geometry, at no extra draw call.
+    for (const part of this.partList) if (part.light) part.mesh.geometry = rendered >= CLOSE_SCALE ? part.geometry : part.light;
     // Below ~1.5 px per cell trees are speckle; the facade shader fades windows by itself.
     for (const mesh of this.decorations) mesh.visible = rendered >= 1.5;
     // A car is under two pixels long below this scale: hundreds of sub-pixel triangles for a speck.
