@@ -34,6 +34,13 @@ Unchanged since 2026-10-11:
 
 Agents: read [AGENTS.md](../AGENTS.md).
 
+### Image security pins (2026-12-24)
+
+- [ADR-112](adr/ADR-112-node-24-24-0-images.md), 2026-12-24: Node 24.24.0, glibc
+  2.41-12+deb13u6 and OpenSSL 3.5.10-1~deb13u1 in the container images, after the image gate
+  and the hosted gates failed on PR #77 for reasons outside that PR. The scan policy is
+  unchanged. The CI image and hosted checks on the PR head are the acceptance evidence.
+
 ### City realism pass (2026-11-12)
 
 - [ADR-107](adr/ADR-107-menus-tooltips-cars-surfaces.md), 2026-11-24: Radix city menus and
