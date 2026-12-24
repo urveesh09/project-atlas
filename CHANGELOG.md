@@ -6,6 +6,11 @@ change is in [docs/implementation-status.md](docs/implementation-status.md) and 
 
 ## [Unreleased]
 
+### Security
+- The container images move to Node 24.24.0 with Debian's current glibc, OpenSSL and account
+  tools, which fix 16 High findings in the API image and seven in the sandbox image
+  ([ADR-112](docs/adr/ADR-112-node-24-24-0-images.md)).
+
 ### Fixed
 - Zebra crossings and lane dashes no longer break into speckle close to the camera (ADR-110).
 
