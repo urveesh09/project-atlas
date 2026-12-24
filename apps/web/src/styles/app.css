@@ -384,9 +384,10 @@ kbd {
   font-size: 12px;
   color: var(--muted);
 }
-/* Narrow desktops (ADR-058): the header keeps one row. The version moves to the Keys panel,
-   where it is always shown, and the tree and keys toggles show only their icon. */
-@media (min-width: 561px) and (max-width: 1180px) {
+/* Below wide desktops (ADR-058, ADR-109): the header keeps one row on desktops and two on
+   phones. The version moves to the Keys panel, where it is always shown, and the panel
+   toggles show only their icon, named by their tooltip and for assistive technology. */
+@media (max-width: 1599px) {
   .app-version {
     display: none;
   }
@@ -416,16 +417,26 @@ kbd {
     margin-inline-start: 0;
     width: 100%;
   }
+  .topbar-actions {
+    gap: 2px;
+  }
   .topbar-actions .button {
     min-height: 32px;
-    padding: 4px 9px;
+    padding: 4px 7px;
     font-size: 13px;
-  }
-  .topbar-actions .icon {
-    display: none;
   }
   .repo {
     flex-wrap: wrap;
+  }
+  /* Phones keep the header actions on one row: opening another artifact shows its icon. */
+  .topbar-actions .phone-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 }
 .shortcuts {
@@ -781,6 +792,54 @@ h2:focus-visible {
 .section {
   margin-top: 20px;
 }
+/* Where to look first (ADR-109): three plain pointers above the coverage statistics. */
+.look-first-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.look-first-item {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--control);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.12s var(--ease), background-color 0.12s var(--ease);
+}
+.look-first-item:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--control-border));
+  background: var(--control-hover);
+}
+.look-first-kind {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.look-first-path {
+  font-size: 13px;
+}
+.look-first-name {
+  font-family: var(--mono);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.look-first-dir {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.look-first-why {
+  font-size: 12px;
+  color: var(--muted);
+}
 .section-title {
   display: flex;
   align-items: center;
@@ -815,6 +874,22 @@ h2:focus-visible {
 }
 .count-note strong {
   color: var(--text);
+}
+.count-summary {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.count-details {
+  margin: 0 0 14px;
+  font-size: 12px;
+}
+.count-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  min-height: 24px;
+}
+.count-details .count-note {
+  margin: 6px 0 0;
 }
 .source-links {
   display: flex;

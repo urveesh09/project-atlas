@@ -33,7 +33,7 @@ export function Tip({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const labelHidden = () => {
-    const text = trigger.current?.querySelector('.action-label, .menu-label');
+    const text = trigger.current?.querySelector('.action-label, .menu-label, .phone-label');
     return !text || getComputedStyle(text).position === 'absolute';
   };
   return (

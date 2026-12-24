@@ -29,6 +29,7 @@ const PATHS = {
   download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14',
   upload: 'M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14',
   file: 'M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7zM14 3v4h4',
+  layers: 'M12 4 3 8.5l9 4.5 9-4.5zM3 12.5l9 4.5 9-4.5M3 16.5l9 4.5 9-4.5',
   play: 'M8 5.5v13l10-6.5z',
   pause: 'M8 5v14M16 5v14',
   compare: 'M4 5h6v14H4zM14 5h6v14h-6z',

@@ -327,13 +327,19 @@ function DependenciesTab({ node }: { node: GraphNode }) {
   const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
   return (
     <>
-      {/* Several counts describe one file's relationships; each names its unit and policy (ADR-047). */}
+      {/* A plain summary first; the exact units and policies stay one click away (ADR-047, ADR-109). */}
+      <p className="count-summary">
+        Imports {plural(targets, 'file')} in this repository. Used by {plural(consumers.length, 'file')}.
+      </p>
+      <details className="count-details">
+        <summary>How these are counted</summary>
       <p className="count-note">
-        <strong>Reading the counts:</strong> {plural(internal.length, 'internal import statement')} reach {plural(targets, 'file')}
+        {plural(internal.length, 'internal import statement')} reach {plural(targets, 'file')}
         {metric?.fanOut !== null && metric?.fanOut !== undefined ? ` (${plural(metric.fanOut, 'direct value dependency', 'direct value dependencies')} in Overview, which excludes resources)` : ''}.{' '}
         {plural(consumers.length, 'file')} import this one in any way, type-only included
         {metric?.fanIn !== null && metric?.fanIn !== undefined ? `; ${plural(metric.fanIn, 'is a direct value consumer', 'are direct value consumers')}` : ''}.
       </p>
+      </details>
       <Section title="Imports" count={internal.length} description="Internal import statements, one row each; several can reach the same file. Click a target to inspect it.">
         <Paged
           items={internal}
