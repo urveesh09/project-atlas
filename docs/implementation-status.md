@@ -34,6 +34,14 @@ Unchanged since 2026-10-11:
 
 Agents: read [AGENTS.md](../AGENTS.md).
 
+### Change review for pull requests (2026-12-26)
+
+- [ADR-113](adr/ADR-113-change-review-for-pull-requests.md), 2026-12-26: `atlas review-change` and a
+  GitHub Action report what a pull request can affect. The owner asked for improvements that
+  make ATLAS easier to sell; this one gives teams a reason to use it every week. Analyzer output
+  and the artifact are unchanged. Local evidence is in the ADR; the action's first real run is on
+  its own pull request.
+
 ### Image security pins (2026-12-24)
 
 - [ADR-112](adr/ADR-112-node-24-24-0-images.md), 2026-12-24: Node 24.24.0, glibc

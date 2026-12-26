@@ -1,0 +1,77 @@
+name: ATLAS change review
+description: Comment on a pull request with what it can affect - who imports the changed files, new import cycles, new dependencies and broken architecture rules.
+author: ATLAS
+
+# Runs on pull_request with a checkout of fetch-depth 3. It reads committed files only and
+# never installs, builds or runs the repository. Guide: docs/guides/change-review.md
+inputs:
+  policy:
+    description: Architecture policy file, from the repository root and as committed on the base branch. Default atlas.architecture.json, when it exists.
+    default: ''
+  fail-on:
+    description: 'none only reports. new fails the check when the change adds an import cycle or breaks a rule.'
+    default: none
+  comment:
+    description: 'true posts the report on the pull request and keeps one comment up to date. The job needs pull-requests: write.'
+    default: 'true'
+  github-token:
+    description: Token for the comment. Only the comment step receives it.
+    default: ${{ github.token }}
+
+outputs:
+  report:
+    description: Path of the Markdown report on the runner.
+    value: ${{ steps.review.outputs.report }}
+  changed-files:
+    description: Analyzed files that differ.
+    value: ${{ steps.review.outputs.changed-files }}
+  importers:
+    description: Files outside the change that import a changed file directly.
+    value: ${{ steps.review.outputs.importers }}
+  reached-from:
+    description: Files outside the change that reach a changed file through any number of imports.
+    value: ${{ steps.review.outputs.reached-from }}
+  new-cycles:
+    description: New or larger import cycles.
+    value: ${{ steps.review.outputs.new-cycles }}
+  new-rule-breaks:
+    description: Newly observed breaks of the architecture policy.
+    value: ${{ steps.review.outputs.new-rule-breaks }}
+
+runs:
+  using: composite
+  steps:
+    - id: node
+      shell: bash
+      run: echo "version=$(cat "$GITHUB_ACTION_PATH/.nvmrc")" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ steps.node.outputs.version }}
+        package-manager-cache: false
+    # ATLAS is built from the pinned revision of this action; package scripts stay off.
+    - name: Build ATLAS
+      shell: bash
+      run: |
+        cd "$GITHUB_ACTION_PATH"
+        npx --yes pnpm@10.34.6 install --frozen-lockfile --ignore-scripts --filter project-atlas --filter '@atlas/cli...'
+        node node_modules/typescript/bin/tsc -b packages/cli
+    - id: review
+      name: Review the change
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/scripts/change-review-action.mjs" review
+      env:
+        ATLAS_POLICY: ${{ inputs.policy }}
+        ATLAS_FAIL_ON: ${{ inputs.fail-on }}
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/scripts/change-review-action.mjs" comment
+      env:
+        ATLAS_REPORT: ${{ steps.review.outputs.report }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+    - name: Fail on new cycles or rule breaks
+      if: steps.review.outputs.blocked == 'true'
+      shell: bash
+      run: |
+        echo '::error::The change adds an import cycle or breaks an architecture rule. See the ATLAS report in the job summary.'
+        exit 1

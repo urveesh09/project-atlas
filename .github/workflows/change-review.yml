@@ -1,0 +1,29 @@
+name: change review
+
+# ATLAS reviews its own pull requests with the action it ships (ADR-113). It only reports:
+# nothing here blocks a merge.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: change-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: ATLAS change review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # The merge commit, its two parents and the base's parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: ./

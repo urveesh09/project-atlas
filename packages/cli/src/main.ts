@@ -9,6 +9,7 @@ import { findings } from './commands/findings.js';
 import { scanEvidence, verifyScan } from './commands/scan.js';
 import { reviewFindings } from './commands/review-findings.js';
 import { reviewArchitectureCommand } from './commands/review-architecture.js';
+import { reviewChangeCommand } from './commands/review-change.js';
 import { workspaceCommand } from './commands/workspace.js';
 import { EXIT, UsageError, createContext, type CliIO } from './context.js';
 import { PALETTE, createStyler, detectColorLevel } from './ui/style.js';
@@ -35,6 +36,9 @@ const HELP = `
       [--current-proof <dir> --baseline-proof <dir> [--gh <absolute-executable>]]
     atlas review-architecture <artifact> --policy <policy.json> --commit <full-oid>
       --out <review.json> [--baseline <earlier-full-oid>] [--markdown] [--fail-on new|all]
+    atlas review-change <artifact> --out <review.md> [--base <full-oid>] [--commit <full-oid>]
+      [--policy <policy.json>] [--fail-on new] [--link-base <https://.../blob/<commit>/>]
+                                       what a change can affect, as a pull request comment
     atlas workspace init <review.json> --artifact <dir> --out <new-workspace-dir>
     atlas workspace inspect <workspace-dir> --artifact <dir>
     atlas workspace decide <workspace-dir> --artifact <dir> --issue <ar-id>
@@ -131,6 +135,25 @@ export async function run(argv: readonly string[], io: CliIO): Promise<number> {
           markdown: values.markdown ?? false,
           ...(values.baseline ? { baseline: values.baseline } : {}),
           ...(failOn ? { failOn } : {}),
+        });
+      }
+      case 'review-change': {
+        const { values, positionals } = parseArgs({
+          args: rest, allowPositionals: true, strict: true,
+          options: {
+            out: { type: 'string' }, base: { type: 'string' }, commit: { type: 'string' }, policy: { type: 'string' },
+            'fail-on': { type: 'string' }, 'link-base': { type: 'string' }, json: { type: 'boolean' },
+          },
+        });
+        const failOn = values['fail-on'];
+        if (positionals.length !== 1 || !values.out || values.base === '' || values.commit === '' || values.policy === '' || (failOn !== undefined && failOn !== 'new'))
+          throw new UsageError('review-change requires one artifact and --out. --fail-on accepts new.');
+        return await reviewChangeCommand(ctx, {
+          artifact: positionals[0]!, out: values.out, failOnNew: failOn === 'new',
+          ...(values.base !== undefined ? { base: values.base } : {}),
+          ...(values.commit !== undefined ? { commit: values.commit } : {}),
+          ...(values.policy !== undefined ? { policy: values.policy } : {}),
+          ...(values['link-base'] !== undefined ? { linkBase: values['link-base'] } : {}),
         });
       }
       case 'doctor': {
