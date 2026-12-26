@@ -90,9 +90,9 @@ export function review(env, cli = CLI) {
 
 /** Create the pull request's review comment, or update the one from an earlier run. */
 export async function comment(env, fetcher = fetch) {
-  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const number = event.pull_request?.number;
-  if (!Number.isInteger(number)) return 'not-a-pull-request';
+  // The workflow passes the number, so no file content reaches the address of a request.
+  const number = env.ATLAS_PULL_REQUEST ?? '';
+  if (!/^[1-9][0-9]*$/.test(number)) return 'not-a-pull-request';
   const issues = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues`;
   const call = async (method, url, body) => {
     const response = await fetcher(url, {

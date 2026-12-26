@@ -76,4 +76,9 @@ it says whether any test imports a file, and the guide says what that misses.
   PC, analysis included. In a clean clone, the action's install and build took 36 seconds.
 - Worst case tried: a change adding 60,000 imports that tie 4,999 of 5,000 files into one
   cycle. The analysis took 20 seconds and the review 8.
-- The first run in GitHub Actions is the pull request that adds this record.
+- The first run in GitHub Actions, on the pull request that adds this record (#80), passed and
+  posted its comment.
+- CodeQL flagged that first version (`js/file-access-to-http`, medium): the comment step read the
+  pull request number from GitHub's event file and used it in the request's address. The
+  workflow now passes the number, and only digits are accepted. Sending the report itself to
+  GitHub is the step's purpose and is unchanged.

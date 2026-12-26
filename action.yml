@@ -68,6 +68,7 @@ runs:
       run: node "$GITHUB_ACTION_PATH/scripts/change-review-action.mjs" comment
       env:
         ATLAS_REPORT: ${{ steps.review.outputs.report }}
+        ATLAS_PULL_REQUEST: ${{ github.event.pull_request.number }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
     - name: Fail on new cycles or rule breaks
       if: steps.review.outputs.blocked == 'true'

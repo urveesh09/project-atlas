@@ -269,13 +269,12 @@ describe('the GitHub Action', () => {
 
   describe('comment', () => {
     type Call = { method: string; url: string; body?: { body: string } };
-    const post = async (event: object, answers: (call: Call) => { status: number; json?: unknown }) => {
+    const post = async (pullRequest: string, answers: (call: Call) => { status: number; json?: unknown }) => {
       const temp = mkdtempSync(path.join(work, 'comment-'));
-      writeFileSync(path.join(temp, 'event.json'), JSON.stringify(event));
       writeFileSync(path.join(temp, 'review.md'), 'report');
       const calls: Call[] = [];
       const outcome = await comment(
-        { GITHUB_EVENT_PATH: path.join(temp, 'event.json'), GITHUB_API_URL: 'https://api.test', GITHUB_REPOSITORY: 'acme/shop', GITHUB_TOKEN: 'token', ATLAS_REPORT: path.join(temp, 'review.md') },
+        { ATLAS_PULL_REQUEST: pullRequest, GITHUB_API_URL: 'https://api.test', GITHUB_REPOSITORY: 'acme/shop', GITHUB_TOKEN: 'token', ATLAS_REPORT: path.join(temp, 'review.md') },
         ((url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
           expect(init.headers['authorization']).toBe('Bearer token');
           const call: Call = { method: init.method, url, ...(init.body ? { body: JSON.parse(init.body) } : {}) };
@@ -286,7 +285,7 @@ describe('the GitHub Action', () => {
       );
       return { outcome, calls };
     };
-    const pull = { pull_request: { number: 7 } };
+    const pull = '7';
     const human = { id: 1, user: { type: 'User' }, body: `${MARKER} pasted` };
 
     it('creates one comment and leaves a person\'s copy of the marker alone', async () => {
@@ -305,7 +304,7 @@ describe('the GitHub Action', () => {
 
     it('accepts a read-only token, skips other events and reports real failures', async () => {
       expect((await post(pull, (c) => c.method === 'GET' ? { status: 200, json: [] } : { status: 403 })).outcome).toBe('not-permitted');
-      expect(await post({}, () => ({ status: 500 }))).toEqual({ outcome: 'not-a-pull-request', calls: [] });
+      for (const none of ['', '0', '7/../8']) expect(await post(none, () => ({ status: 500 }))).toEqual({ outcome: 'not-a-pull-request', calls: [] });
       await expect(post(pull, () => ({ status: 500 }))).rejects.toThrow('GitHub answered 500 to GET /repos/acme/shop/issues/7/comments.');
     });
   });
