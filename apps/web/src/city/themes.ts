@@ -29,12 +29,16 @@ export const box = (y0: number, y1: number, hx: number, hz = hx, shade = 1, tape
 export const ring = (y0: number, y1: number, sides: 8 | 12, r: number, shade = 1, taper = 1): Tier => ({ y0, y1, sides, hx: r, hz: r, taper, shade });
 
 /** Parts that wrap the wall outline at a storey. */
-export type StoreyPart = 'eave' | 'band' | 'crenel';
+export type StoreyPart = 'eave' | 'band' | 'crenel' | 'crown';
+/** Parts that wrap the wall and run between two levels, such as pilasters up a tier. */
+export type SpanPart = 'piers' | 'spine' | 'buttress' | 'colonnade' | 'balcony';
+/** Parts against one wall: entrances, and bay windows up the front and back. */
+export type FrontPart = 'canopy' | 'porch' | 'oriel';
 /** Parts that stand at the corners of a square top. */
 export type CornerPart = 'turret' | 'pinnacle' | 'chimney' | 'rooftop';
 /** Parts under the building. */
 export type BasePart = 'platform' | 'terrace';
-export type PartKind = StoreyPart | CornerPart | BasePart;
+export type PartKind = StoreyPart | SpanPart | FrontPart | CornerPart | BasePart;
 /**
  * Accent parts are fixed in world size and repeat by storey, so a taller file gains storeys
  * rather than stretched ones. Storey and corner parts take a darker shade of the lens colour;
@@ -42,7 +46,7 @@ export type PartKind = StoreyPart | CornerPart | BasePart;
  */
 export interface PartSpec {
   kind: PartKind;
-  /** Storey spacing in world units; omitted for a single top or base part. */
+  /** Storey spacing in world units; omitted for a part placed once, or once per tier. */
   every?: number;
   /** First storey offset above the ground. */
   from?: number;
@@ -102,10 +106,12 @@ export interface ThemeSpec {
   /** Header strips that become lotus ponds with an arched bridge (per cent of districts). */
   ponds: number;
   roofs: { source: string; test: string; other: string };
-  /** Source roof silhouette: a plain pyramid, or a curved pavilion roof (still pointed). */
-  sourceRoof: 'pyramid' | 'pavilion';
+  /** Source roof silhouette, always pointed: a glazed crown, a curved pavilion, or a slate spire. */
+  sourceRoof: 'lantern' | 'pavilion' | 'spire';
+  /** The boats around the island. */
+  boat: 'sloop' | 'junk' | 'cog';
   platform: string;
-  terminal: { pier: string; shed: string; roof: string; eaved: boolean };
+  terminal: { pier: string; shed: string; roof: string; style: CityTheme };
   /** Sky dome, sea and the distant scenery around the island. */
   sky: { zenith: string; horizon: string; haze: string; sun: string; deep: string; shallow: string };
   scenery: 'bay' | 'karst' | 'alps';
@@ -131,6 +137,23 @@ export const WINDOW = {
   slit: 8,
   shutter: 9,
 } as const;
+
+/**
+ * Width and height of one window bay of each pattern, in world units, by `WINDOW` value. The
+ * shader fits whole bays to a wall with these sizes, and balconies are placed by the same rows.
+ */
+export const WINDOW_CELL: readonly (readonly [width: number, height: number])[] = [
+  [0.2, 0.3],
+  [0.34, 0.3],
+  [0.15, 0.3],
+  [0.13, 0.22],
+  [0.24, 0.42],
+  [0.2, 0.4],
+  [0.24, 0.36],
+  [0.16, 0.26],
+  [0.18, 0.34],
+  [0.26, 0.36],
+];
 
 type NonEmpty<T> = readonly [T, ...T[]];
 type WindowPattern = (typeof WINDOW)[keyof typeof WINDOW];
@@ -167,26 +190,56 @@ const W = WINDOW;
 export const THEMES: Record<CityTheme, ThemeSpec> = {
   modern: defineTheme({
     archetypes: [
-      { name: 'block', tiers: [box(0, 1, 0.44)], base: BASE.lobby, parts: [{ kind: 'rooftop', corners: 2 }] },
-      { name: 'slab', tiers: [box(0, 1, 0.45, 0.3)], base: BASE.lobby, parts: [{ kind: 'rooftop', corners: 2 }] },
-      { name: 'setback', tiers: [box(0, 0.5, 0.45, 0.45, 0.94), box(0.5, 0.8, 0.37), box(0.8, 1, 0.29, 0.29, 1.05)], base: BASE.lobby },
-      { name: 'podium', tiers: [box(0, 0.16, 0.46, 0.46, 0.88), ring(0.16, 1, 8, 0.42)], base: BASE.lobby },
-      { name: 'rotunda', tiers: [ring(0, 1, 12, 0.44, 1, 0.9)], base: BASE.lobby },
-      { name: 'tapered', tiers: [box(0, 1, 0.44, 0.44, 1, 0.74)], base: BASE.lobby },
-      { name: 'cornice', tiers: [box(0, 0.92, 0.4), box(0.92, 0.945, 0.45, 0.45, 0.84), box(0.945, 1, 0.37)], base: BASE.lobby, parts: [{ kind: 'rooftop', corners: 2 }] },
-      { name: 'stepped', tiers: [box(0, 0.62, 0.44, 0.36), box(0.62, 1, 0.3, 0.36, 1.05)], base: BASE.door },
+      { name: 'block', tiers: [box(0, 1, 0.43)], base: BASE.lobby, roof: 0.88, parts: [{ kind: 'piers' }, { kind: 'crown' }, { kind: 'rooftop', corners: 2 }, { kind: 'canopy' }] },
+      { name: 'slab', tiers: [box(0, 1, 0.45, 0.3)], base: BASE.lobby, parts: [{ kind: 'balcony' }, { kind: 'rooftop', corners: 2 }, { kind: 'canopy' }] },
+      {
+        name: 'setback',
+        tiers: [box(0, 0.5, 0.45, 0.45, 0.94), box(0.5, 0.8, 0.37), box(0.8, 1, 0.29, 0.29, 1.05)],
+        base: BASE.lobby,
+        parts: [{ kind: 'piers' }, { kind: 'canopy' }],
+      },
+      {
+        name: 'podium',
+        tiers: [box(0, 0.16, 0.46, 0.46, 0.88), ring(0.16, 0.93, 8, 0.42), ring(0.93, 1, 8, 0.36, 1.05)],
+        base: BASE.lobby,
+        parts: [{ kind: 'crown' }, { kind: 'canopy' }],
+        roof: 0.9,
+      },
+      // A round tower on a drum, ringed by a balcony slab every third storey.
+      { name: 'rotunda', tiers: [ring(0, 0.06, 12, 0.46, 0.86), ring(0.06, 1, 12, 0.42, 1, 0.93)], base: BASE.lobby, parts: [{ kind: 'band', every: 0.92, from: 0.95, overhang: 1.07 }, { kind: 'canopy' }] },
+      { name: 'tapered', tiers: [box(0, 1, 0.44, 0.44, 1, 0.74)], base: BASE.lobby, parts: [{ kind: 'crown' }, { kind: 'canopy' }], roof: 0.9 },
+      {
+        name: 'cornice',
+        tiers: [box(0, 0.92, 0.4), box(0.92, 0.945, 0.45, 0.45, 0.84), box(0.945, 1, 0.37)],
+        base: BASE.lobby,
+        parts: [{ kind: 'piers' }, { kind: 'rooftop', corners: 2 }, { kind: 'canopy' }],
+      },
+      { name: 'stepped', tiers: [box(0, 0.62, 0.44, 0.36), box(0.62, 1, 0.3, 0.36, 1.05)], base: BASE.door, parts: [{ kind: 'canopy' }] },
+      // Glass over a stone podium, with a recessed plant floor half-way up and an open crown.
       {
         name: 'glass-tower',
-        tiers: [box(0, 0.12, 0.45, 0.45, 0.86), box(0.12, 1, 0.4, 0.34)],
-        parts: [{ kind: 'band', every: 1.8, from: 0.9, overhang: 1.06 }, { kind: 'rooftop', corners: 2 }],
+        tiers: [box(0, 0.12, 0.45, 0.45, 0.86), box(0.12, 0.55, 0.4, 0.34), box(0.55, 0.575, 0.36, 0.3, 0.7), box(0.575, 1, 0.4, 0.34)],
+        parts: [{ kind: 'band', every: 1.8, from: 0.9, overhang: 1.06 }, { kind: 'crown' }, { kind: 'rooftop', corners: 2 }, { kind: 'canopy' }],
+        roof: 0.88,
         base: BASE.lobby,
       },
-      // Art deco: a shaft stepping in three times to a crown.
-      { name: 'deco', tiers: [box(0, 0.6, 0.44, 0.44, 1, 0.97), box(0.6, 0.8, 0.36), box(0.8, 0.92, 0.29), box(0.92, 1, 0.24, 0.24, 1.05)], base: BASE.lobby },
-      // Octagonal shaft on a low podium, gently tapering.
-      { name: 'octagon', tiers: [box(0, 0.1, 0.46, 0.46, 0.88), ring(0.1, 1, 8, 0.41, 1, 0.9)], base: BASE.lobby },
+      // Art deco: a shaft stepping in three times to a crown, its spines rising past each step.
+      {
+        name: 'deco',
+        tiers: [box(0, 0.6, 0.44, 0.44, 1, 0.97), box(0.6, 0.8, 0.36), box(0.8, 0.92, 0.29), box(0.92, 1, 0.24, 0.24, 1.05)],
+        base: BASE.lobby,
+        parts: [{ kind: 'spine' }, { kind: 'canopy' }],
+      },
+      // Octagonal shaft on a low podium, gently tapering to a set-back crown.
+      {
+        name: 'octagon',
+        tiers: [box(0, 0.1, 0.46, 0.46, 0.88), ring(0.1, 0.9, 8, 0.41, 1, 0.92), ring(0.9, 1, 8, 0.33, 1.05)],
+        base: BASE.lobby,
+        parts: [{ kind: 'crown' }, { kind: 'canopy' }],
+        roof: 0.9,
+      },
       // A slab whose upper floors step back on one side.
-      { name: 'split-slab', tiers: [box(0, 0.7, 0.45, 0.32), box(0.7, 1, 0.45, 0.23, 1.05)], base: BASE.lobby, parts: [{ kind: 'rooftop', corners: 2 }] },
+      { name: 'split-slab', tiers: [box(0, 0.7, 0.45, 0.32), box(0.7, 1, 0.45, 0.23, 1.05)], base: BASE.lobby, parts: [{ kind: 'balcony' }, { kind: 'rooftop', corners: 2 }, { kind: 'canopy' }] },
     ],
     families: [
       { models: ['block', 'cornice', 'setback', 'deco'], windows: [W.punched, W.grid] },
@@ -219,9 +272,10 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
     walls: 'none',
     ponds: 0,
     roofs: { source: '#5e6971', test: '#456471', other: '#5e6971' },
-    sourceRoof: 'pyramid',
+    sourceRoof: 'lantern',
+    boat: 'sloop',
     platform: '#d9d4c6',
-    terminal: { pier: '#8c7660', shed: '#c3b49a', roof: '#687e85', eaved: false },
+    terminal: { pier: '#8c7660', shed: '#c3b49a', roof: '#687e85', style: 'modern' },
     sky: { zenith: '#6f9cd0', horizon: '#e4edf1', haze: '#dbe5ea', sun: '#fff3d6', deep: '#2f6d8c', shallow: '#4fb3b2' },
     scenery: 'bay',
     clouds: '#ffffff',
@@ -229,28 +283,48 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
   eastern: defineTheme({
     archetypes: [
       // Multi-storey pagoda: an eave over every storey, on a marble plinth.
-      { name: 'pagoda', tiers: [box(0, 1, 0.38, 0.38, 1, 0.7)], parts: [{ kind: 'platform' }, { kind: 'eave', every: 1.05, from: 0.85, top: true }], base: BASE.colonnade },
-      { name: 'octagonal-pagoda', tiers: [ring(0, 1, 8, 0.4, 1, 0.68)], parts: [{ kind: 'platform' }, { kind: 'eave', every: 1, from: 0.8, top: true }], base: BASE.colonnade },
+      { name: 'pagoda', tiers: [box(0, 1, 0.38, 0.38, 1, 0.7)], parts: [{ kind: 'platform' }, { kind: 'colonnade' }, { kind: 'eave', every: 1.05, from: 0.85, top: true }], roof: 1.25, base: BASE.colonnade },
+      {
+        name: 'octagonal-pagoda',
+        tiers: [ring(0, 1, 8, 0.4, 1, 0.68)],
+        parts: [{ kind: 'platform' }, { kind: 'colonnade' }, { kind: 'eave', every: 1, from: 0.8, top: true }],
+        roof: 1.25,
+        base: BASE.colonnade,
+      },
       // Palace hall: three-tier marble terrace, colonnade, double eaves near the top.
       {
         name: 'palace-hall',
         tiers: [box(0, 1, 0.42, 0.3)],
-        parts: [{ kind: 'terrace' }, { kind: 'eave', every: 1.7, from: 1.2, top: true }],
+        parts: [{ kind: 'terrace' }, { kind: 'colonnade' }, { kind: 'eave', every: 1.7, from: 1.2, top: true }],
+        roof: 1.06,
         base: BASE.colonnade,
       },
-      { name: 'tower-pavilion', tiers: [box(0, 0.22, 0.42, 0.42, 0.9), ring(0.22, 1, 12, 0.36, 1, 0.9)], parts: [{ kind: 'eave', every: 1.4, from: 1.1, top: true }], base: BASE.colonnade },
-      { name: 'gate-tower', tiers: [box(0, 0.55, 0.44, 0.36, 0.9), box(0.55, 1, 0.34, 0.28)], parts: [{ kind: 'platform' }, { kind: 'eave', every: 1.25, from: 1, top: true }], base: BASE.arcade },
-      { name: 'hall', tiers: [box(0, 1, 0.38, 0.3)], parts: [{ kind: 'terrace' }, { kind: 'eave', top: true }], base: BASE.colonnade },
-      { name: 'pavilion', tiers: [ring(0, 1, 8, 0.34)], parts: [{ kind: 'platform' }, { kind: 'eave', top: true }], base: BASE.colonnade },
+      {
+        name: 'tower-pavilion',
+        tiers: [ring(0, 0.22, 12, 0.42, 0.9), ring(0.22, 1, 12, 0.38, 1, 0.88)],
+        parts: [{ kind: 'platform' }, { kind: 'colonnade' }, { kind: 'eave', every: 1.4, from: 1.1, top: true }],
+        roof: 1.2,
+        base: BASE.colonnade,
+      },
+      { name: 'gate-tower', tiers: [box(0, 0.55, 0.44, 0.36, 0.9), box(0.55, 1, 0.34, 0.28)], parts: [{ kind: 'platform' }, { kind: 'eave', every: 1.25, from: 1, top: true }], roof: 1.15, base: BASE.arcade },
+      { name: 'hall', tiers: [box(0, 1, 0.38, 0.3)], parts: [{ kind: 'terrace' }, { kind: 'colonnade' }, { kind: 'eave', top: true }], base: BASE.colonnade },
+      { name: 'pavilion', tiers: [ring(0, 1, 8, 0.34)], parts: [{ kind: 'platform' }, { kind: 'colonnade' }, { kind: 'eave', top: true }], base: BASE.colonnade },
       // Two halls stacked on a terrace: a broad lower hall and a smaller upper hall.
       {
         name: 'tiered-hall',
         tiers: [box(0, 0.5, 0.44, 0.34), box(0.5, 1, 0.32, 0.25, 1.04)],
-        parts: [{ kind: 'terrace' }, { kind: 'eave', every: 1.5, from: 1, top: true }],
+        parts: [{ kind: 'terrace' }, { kind: 'colonnade' }, { kind: 'eave', every: 1.5, from: 1, top: true }],
+        roof: 1.2,
         base: BASE.colonnade,
       },
       // Lofty pavilion hall: octagonal, open below, eaves at long intervals.
-      { name: 'pavilion-hall', tiers: [ring(0, 1, 8, 0.42, 1, 0.86)], parts: [{ kind: 'terrace' }, { kind: 'eave', every: 2, from: 1.3, top: true }], base: BASE.colonnade },
+      {
+        name: 'pavilion-hall',
+        tiers: [ring(0, 1, 8, 0.42, 1, 0.86)],
+        parts: [{ kind: 'terrace' }, { kind: 'colonnade' }, { kind: 'eave', every: 2, from: 1.3, top: true }],
+        roof: 1.15,
+        base: BASE.colonnade,
+      },
     ],
     families: [
       { models: ['pagoda', 'palace-hall', 'tiered-hall'], windows: [W.lattice] },
@@ -285,23 +359,50 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
     ponds: 40,
     roofs: { source: '#4a3c37', test: '#3e5a55', other: '#4a3c37' },
     sourceRoof: 'pavilion',
+    boat: 'junk',
     platform: '#ebe6da',
-    terminal: { pier: '#7d6450', shed: '#a8584a', roof: '#4a3c37', eaved: true },
+    terminal: { pier: '#7d6450', shed: '#a8584a', roof: '#4a3c37', style: 'eastern' },
     sky: { zenith: '#86aebf', horizon: '#f1e7d4', haze: '#e7e2d6', sun: '#ffe6b5', deep: '#2f7a72', shallow: '#68c2a8' },
     scenery: 'karst',
     clouds: '#fff8ee',
   }),
   western: defineTheme({
     archetypes: [
-      { name: 'keep', tiers: [box(0, 1, 0.41)], parts: [{ kind: 'band', every: 2.1, from: 1.6, overhang: 1.07 }, { kind: 'crenel', top: true }], roof: 0.82, base: BASE.arcade },
-      { name: 'round-tower', tiers: [ring(0, 1, 12, 0.4)], parts: [{ kind: 'band', every: 2.3, from: 1.7, overhang: 1.07 }, { kind: 'crenel', top: true }], roof: 0.82, base: BASE.door },
-      { name: 'timber-house', tiers: [box(0, 0.36, 0.37, 0.35, 0.96), box(0.36, 0.68, 0.405, 0.38), box(0.68, 1, 0.44, 0.41, 1.03)], parts: [{ kind: 'chimney', corners: 2 }], base: BASE.door },
-      { name: 'wizard-tower', tiers: [ring(0, 1, 12, 0.36, 1, 0.72)], parts: [{ kind: 'band', every: 1.6, from: 1.2, overhang: 1.2 }], base: BASE.door },
-      // Chapel: arcaded nave with pinnacles at the corners.
-      { name: 'chapel', tiers: [box(0, 1, 0.44, 0.3)], parts: [{ kind: 'band', every: 1.9, from: 1.3, overhang: 1.06 }, { kind: 'pinnacle', corners: 4 }], roof: 0.86, base: BASE.arcade },
-      { name: 'guild-hall', tiers: [box(0, 0.6, 0.45, 0.4, 0.94), box(0.6, 1, 0.35, 0.31)], parts: [{ kind: 'band', every: 2, from: 1.5, overhang: 1.06 }, { kind: 'crenel', top: true }], roof: 0.82, base: BASE.arcade },
-      { name: 'cottage', tiers: [box(0, 1, 0.38, 0.32)], parts: [{ kind: 'chimney', corners: 2 }], base: BASE.door },
-      { name: 'turret', tiers: [ring(0, 1, 8, 0.34)], parts: [{ kind: 'crenel', top: true }], roof: 0.82, base: BASE.door },
+      { name: 'keep', tiers: [box(0, 1, 0.41)], parts: [{ kind: 'piers' }, { kind: 'band', every: 2.1, from: 1.6, overhang: 1.07 }, { kind: 'crenel', top: true }], roof: 0.82, base: BASE.arcade },
+      // Round tower on a battered foot.
+      { name: 'round-tower', tiers: [ring(0, 0.08, 12, 0.45, 0.92, 0.89), ring(0.08, 1, 12, 0.4)], parts: [{ kind: 'band', every: 2.3, from: 1.7, overhang: 1.07 }, { kind: 'crenel', top: true }], roof: 0.82, base: BASE.door },
+      {
+        name: 'timber-house',
+        tiers: [box(0, 0.36, 0.37, 0.35, 0.96), box(0.36, 0.68, 0.405, 0.38), box(0.68, 1, 0.44, 0.41, 1.03)],
+        parts: [{ kind: 'chimney', corners: 2 }, { kind: 'oriel', every: 1.8, from: 0.95 }, { kind: 'porch' }],
+        base: BASE.door,
+      },
+      // Wizard's tower: a leaning-in shaft under a wider chamber and a tall hat of a roof.
+      {
+        name: 'wizard-tower',
+        tiers: [ring(0, 0.08, 12, 0.42, 0.92, 0.86), ring(0.08, 0.84, 12, 0.36, 1, 0.78), ring(0.84, 0.87, 12, 0.29, 0.86, 1.2), ring(0.87, 1, 12, 0.35, 1.04)],
+        parts: [{ kind: 'band', every: 1.6, from: 1.2, overhang: 1.12 }, { kind: 'porch' }],
+        roof: 1.12,
+        base: BASE.door,
+      },
+      // Chapel: arcaded nave with stepped buttresses and pinnacles at the corners.
+      {
+        name: 'chapel',
+        tiers: [box(0, 1, 0.44, 0.3)],
+        parts: [{ kind: 'buttress' }, { kind: 'band', every: 1.9, from: 1.3, overhang: 1.06 }, { kind: 'pinnacle', corners: 4 }],
+        roof: 0.86,
+        base: BASE.arcade,
+      },
+      {
+        name: 'guild-hall',
+        tiers: [box(0, 0.6, 0.45, 0.4, 0.94), box(0.6, 1, 0.35, 0.31)],
+        parts: [{ kind: 'band', every: 2, from: 1.5, overhang: 1.06 }, { kind: 'oriel', every: 2, from: 0.95 }, { kind: 'crenel', top: true }],
+        roof: 0.82,
+        base: BASE.arcade,
+      },
+      { name: 'cottage', tiers: [box(0, 1, 0.38, 0.32)], parts: [{ kind: 'chimney', corners: 2 }, { kind: 'porch' }], base: BASE.door },
+      // Kiosk roofs are square, so on this round top they need room inside the battlements.
+      { name: 'turret', tiers: [ring(0, 1, 8, 0.34)], parts: [{ kind: 'crenel', top: true }], roof: 0.62, base: BASE.door },
       // Fortress: a battered (sloped) base, a keep, four corner turrets and battlements.
       {
         name: 'fortress',
@@ -310,13 +411,19 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
         roof: 0.72,
         base: BASE.arcade,
       },
-      // Manor: a broad mansion with chimneys, shuttered windows and a central door.
-      { name: 'manor', tiers: [box(0, 1, 0.45, 0.33)], parts: [{ kind: 'band', every: 1.4, from: 1.1, overhang: 1.04 }, { kind: 'chimney', corners: 4 }], roof: 0.9, base: BASE.door },
-      // Bell tower: a shaft with two set-back stages and corner pinnacles.
+      // Manor: a broad mansion with chimneys, bay windows and a porch.
+      {
+        name: 'manor',
+        tiers: [box(0, 1, 0.45, 0.33)],
+        parts: [{ kind: 'band', every: 1.4, from: 1.1, overhang: 1.04 }, { kind: 'oriel', every: 1.4, from: 0.5 }, { kind: 'chimney', corners: 4 }, { kind: 'porch' }],
+        roof: 1,
+        base: BASE.door,
+      },
+      // Bell tower: a buttressed shaft with two set-back stages and corner pinnacles.
       {
         name: 'bell-tower',
         tiers: [box(0, 0.72, 0.4), box(0.72, 0.86, 0.33), box(0.86, 1, 0.27)],
-        parts: [{ kind: 'band', every: 2, from: 1.5, overhang: 1.07 }, { kind: 'pinnacle', corners: 4 }],
+        parts: [{ kind: 'buttress' }, { kind: 'band', every: 2, from: 1.5, overhang: 1.07 }, { kind: 'pinnacle', corners: 4 }],
         roof: 0.86,
         base: BASE.arcade,
       },
@@ -352,9 +459,10 @@ export const THEMES: Record<CityTheme, ThemeSpec> = {
     walls: 'western',
     ponds: 0,
     roofs: { source: '#4d5967', test: '#3f5a6a', other: '#4d5967' },
-    sourceRoof: 'pyramid',
+    sourceRoof: 'spire',
+    boat: 'cog',
     platform: '#c9c0ae',
-    terminal: { pier: '#7d6450', shed: '#a88a66', roof: '#4d5967', eaved: false },
+    terminal: { pier: '#7d6450', shed: '#a88a66', roof: '#4d5967', style: 'western' },
     sky: { zenith: '#5f86c0', horizon: '#f2e3c8', haze: '#e4dccb', sun: '#ffdf9f', deep: '#24587a', shallow: '#4f9db0' },
     scenery: 'alps',
     clouds: '#fff6e8',

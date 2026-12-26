@@ -11,7 +11,17 @@ change is in [docs/implementation-status.md](docs/implementation-status.md) and 
   tools, which fix 16 High findings in the API image and seven in the sandbox image
   ([ADR-112](docs/adr/ADR-112-node-24-24-0-images.md)).
 
+### Fixed
+- Zebra crossings and lane dashes no longer break into speckle close to the camera (ADR-110).
+
 ### Changed
+- Remodelled city ([ADR-110](docs/adr/ADR-110-city-models-round-4.md)): towers gain
+  pilasters, crowns, balconies and canopied entrances; pagodas stand on columns under
+  ridged, upturned eaves; castles and houses gain buttresses, bay windows, porches and
+  corbelled battlements. Roofs follow the plan of the tower below, as a glazed lantern, a
+  pavilion roof or a slate spire. Town walls, gates, lamps, bridges, depots, boats and the
+  distant castles and shrines are remodelled too. Distant buildings draw lighter models.
+  Heights, colours and roof meanings are unchanged. Large cities keep the lighter models.
 - A clearer first screen ([ADR-109](docs/adr/ADR-109-first-run-clarity.md)): the overview
   opens with *Where to look first*, up to three files to start with and why. Coverage
   statistics follow the findings. Notes about dependency lines and counts are written in

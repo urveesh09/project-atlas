@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { xorshift32, type CityData } from '@atlas/layout';
+import { Sculpt, fixed, outline, polygon, type Point, type Tone } from './sculpt';
 import type { ThemeSpec } from './themes';
 
 /**
@@ -52,8 +53,6 @@ void main() {
   mesh.frustumCulled = false;
   return mesh;
 }
-
-type Paint = (y: number, height: number) => THREE.Color;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const step = THREE.MathUtils.smoothstep;
@@ -220,25 +219,97 @@ function pillar(noise: Fractal, haze: THREE.Color, x: number, z: number, radius:
   });
 }
 
-/** Merge parts as flat triangle soup with per-vertex colour from a height-based paint. */
-function paintAndMerge(parts: { geometry: THREE.BufferGeometry; paint: Paint; base: number; height: number }[]): THREE.BufferGeometry {
-  const flat = parts.map(({ geometry, paint, base, height }) => {
-    const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
-    geometry.dispose();
-    for (const name of Object.keys(g.attributes)) if (name !== 'position') g.deleteAttribute(name);
-    g.computeVertexNormals();
-    const position = g.getAttribute('position'),
-      colour = new Float32Array(position.count * 3);
-    for (let i = 0; i < position.count; i++) {
-      const c = paint(position.getY(i) - base, height);
-      colour.set([c.r, c.g, c.b], i * 3);
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(colour, 3));
-    return g;
-  });
-  const merged = mergeGeometries(flat)!;
-  for (const g of flat) g.dispose();
-  return merged;
+/** Colours of distant models, already faded towards the haze. */
+type Far = (hex: string, scale?: number) => Tone;
+
+/** A shrine tower of flared roofs over red walls, `size` wide at its foot. */
+function shrine(s: Sculpt, size: number, storeys: number, far: Far) {
+  const plan = outline(4, 1, 1),
+    wall = far('#b4553f'),
+    roof = far('#4a3c37'),
+    lip = far('#6d584f');
+  for (let k = 0; k < storeys; k++) {
+    const r = size * (0.42 - 0.07 * k),
+      y = size * 0.5 * k;
+    s.turned(plan, [[r, y], [r, y + size * 0.34], [r * 1.75, y + size * 0.27], [r * 1.72, y + size * 0.31], [r * 0.82, y + size * 0.5]], [wall, far('#2f2725'), lip, roof]);
+  }
+  const r = size * (0.42 - 0.07 * (storeys - 1)) * 0.82,
+    y = size * 0.5 * storeys;
+  s.turned(plan, [[r, y], [r * 0.12, y + size * 0.2], [0, y + size * 0.45]], [roof, far('#c8a24e')]);
+}
+
+/** A floating island: a grassy cap on ragged rock that tapers to a point, with trees and a shrine. */
+function floatingIsland(s: Sculpt, noise: Fractal, seed: number, radius: number, far: Far) {
+  const sides = 11;
+  const ring = (r: number, y: number): Point[] =>
+    polygon(sides, 1).map(([x, z]) => {
+      const rough = r === 0 ? 0 : r * (0.72 + 0.56 * noise(seed + x * 1.3 + y, seed + z * 1.3 - y, 3));
+      return [x * rough * radius, y * radius, z * rough * radius] as const;
+    });
+  s.loft(
+    [ring(0, -1.75), ring(0.2, -1.3), ring(0.42, -0.95), ring(0.62, -0.5), ring(0.95, -0.16), ring(1.04, 0), ring(0.9, 0.09), ring(0, 0.2)],
+    [far('#5f5b52'), far('#6d685e'), far('#7a7468'), far('#8b8576'), far('#5d7d4c'), far('#6b9a5e'), far('#79a868')],
+  );
+  for (const [x, z, h] of [[0.5, 0.25, 0.34], [-0.42, 0.42, 0.28], [-0.5, -0.3, 0.36], [0.2, -0.55, 0.26]] as const)
+    s.at(x * radius, radius * 0.08, z * radius, seed + x, () => {
+      const crown = polygon(6, radius * h * 0.42);
+      s.turned(crown, [[0.18, 0], [0.18, radius * h * 0.4], [1, radius * h * 0.55], [0.8, radius * h * 0.9], [0, radius * h * 1.15]], [far('#6b5138'), far('#4f7d4f'), far('#5c8f58'), far('#6b9a5e')]);
+    });
+  s.at(0, radius * 0.14, 0, seed, () => shrine(s, radius * 0.42, 3, far));
+}
+
+/** A castle on its hill: a keep with a great tower, battlements, four round towers and a gatehouse. */
+function farCastle(s: Sculpt, size: number, far: Far) {
+  const stone = far('#c2baa8'),
+    pale = far('#d6cfbf'),
+    dark = far('#8f8778'),
+    slate = far('#4d5967');
+  const tower = (x: number, z: number, r: number, foot: number, wall: number, roof: number) =>
+    s.at(x, 0, z, 0, () => {
+      s.turned(polygon(10, 1), [[r * 1.12, foot], [r, foot + r], [r, wall], [r * 1.2, wall + r * 0.35], [r * 1.2, wall + r * 0.6], [r * 1.3, wall + r * 0.55], [r * 0.75, wall + r * 1.3], [0, roof]], [stone, stone, pale, stone, dark, slate, slate]);
+    });
+  const battled = (hx: number, hz: number, y0: number, y1: number) => {
+    s.box(-hx, hx, y0, y1, -hz, hz, stone);
+    const tooth = size * 0.09;
+    for (let x = -hx + tooth; x <= hx; x += tooth * 2.4) for (const z of [-hz, hz]) s.box(x - tooth, Math.min(hx, x + tooth), y1, y1 + tooth * 1.5, z - tooth * 0.6, z + tooth * 0.6, pale);
+    for (let z = -hz + tooth; z <= hz; z += tooth * 2.4) for (const x of [-hx, hx]) s.box(x - tooth * 0.6, x + tooth * 0.6, y1, y1 + tooth * 1.5, z - tooth, Math.min(hz, z + tooth), pale);
+  };
+  battled(size * 0.95, size * 0.75, 0, size * 1.9);
+  battled(size * 0.5, size * 0.42, size * 1.9, size * 2.8);
+  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) tower(x * size * 0.95, z * size * 0.75, size * 0.27, size * 1.1, size * 2.5, size * 3.5);
+  tower(size * 0.3, -size * 0.2, size * 0.24, size * 2.8, size * 3.5, size * 4.4);
+  for (const side of [1, -1])
+    for (const x of [-0.5, 0, 0.5]) s.at(0, 0, 0, side > 0 ? 0 : Math.PI, () => void s.box(size * (x - 0.05), size * (x + 0.05), size * 1.45, size * 1.7, size * 0.75, size * 0.755, dark, { back: false }));
+}
+
+/** One tower of the skyline across the bay: a shaft with setbacks, under a mast, a wedge or a flat top. */
+function farTower(s: Sculpt, k: number, w: number, h: number, far: Far) {
+  const glass = far('#8a9db3', 0.94 + 0.03 * (k % 5)),
+    band = far('#7689a0', 0.94 + 0.03 * (k % 5)),
+    pale = far('#a3b3c4');
+  const plan = k % 4 === 3 ? polygon(8, 1, 1, Math.PI / 8) : outline(4, 1, 0.72 + 0.07 * (k % 5));
+  const r = w / 2;
+  if (k % 3 === 0) {
+    s.turned(plan, [[r, 0], [r, h * 0.55], [r * 0.8, h * 0.55], [r * 0.8, h * 0.82], [r * 0.58, h * 0.82], [r * 0.58, h]], [glass, pale, band, pale, glass]);
+    s.lid(plan, r * 0.58, h, pale);
+    s.post(0, 0, h, h * 1.16, r * 0.07, r * 0.03, 4, pale);
+  } else if (k % 3 === 1) {
+    s.turned(plan, [[r, 0], [r, h * 0.93], [r * 0.45, h]], [glass, band]);
+    s.lid(plan, r * 0.45, h, pale);
+  } else {
+    s.turned(plan, [[r * 1.15, 0], [r * 1.15, h * 0.14], [r * 0.92, h * 0.14], [r * 0.92, h * 0.94], [r, h * 0.94], [r, h]], [band, pale, glass, band, pale]);
+    s.lid(plan, r, h, pale);
+  }
+}
+
+/** Finish distant models as flat triangles with normals and colour, to merge with the terrain. */
+function finished(s: Sculpt): THREE.BufferGeometry {
+  const indexed = s.build();
+  const g = indexed.toNonIndexed();
+  indexed.dispose();
+  for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'color') g.deleteAttribute(name);
+  g.computeVertexNormals();
+  return g;
 }
 
 const tint = (a: string, b: string, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), Math.min(1, Math.max(0, t)));
@@ -266,16 +337,20 @@ export function sceneryGeometry(spec: ThemeSpec, city: CityData, extent: number)
   const haze = spec.sky.haze;
   const noise = fractal((next() % 65_521) + 1);
   const hazeColour = new THREE.Color(haze);
-  /** Smooth-shaded terrain, already coloured; merged with the flat-shaded parts at the end. */
+  /** Smooth-shaded terrain, already coloured; merged with the flat-shaded models at the end. */
   const land: THREE.BufferGeometry[] = [];
-  const parts: { geometry: THREE.BufferGeometry; paint: Paint; base: number; height: number }[] = [];
+  const models = new Sculpt();
+  /** Colours faded towards the haze by distance, as the terrain's are. */
+  const faded =
+    (fade: number): Far =>
+    (hex, scale = 1) => {
+      const c = tint(hex, haze, fade);
+      return fixed(`#${c.getHexString()}`, scale);
+    };
   const mist: Scenery['mist'] = [];
   const at = (angle: number, distance: number) => [cx + Math.cos(angle) * distance, cz + Math.sin(angle) * distance] as const;
   // Farther scenery is pre-tinted towards the haze, so the fog reads as depth, not as a wall.
   const aerial = (distance: number) => (distance - inner) / (outer - inner) * 0.35;
-  const add = (geometry: THREE.BufferGeometry, x: number, base: number, z: number, height: number, paint: Paint) => {
-    parts.push({ geometry: geometry.translate(x, base, z), paint, base, height });
-  };
   if (spec.scenery === 'karst') {
     // Towering limestone pillars in clusters, green-crowned, some bearing a tiny pagoda; a few
     // islands float above the sea.
@@ -289,11 +364,7 @@ export function sceneryGeometry(spec: ThemeSpec, city: CityData, extent: number)
         const fade = aerial(Math.hypot(x - cx, z - cz));
         land.push(pillar(noise, hazeColour, x, z, radius * 1.15, height, fade));
         if (next() % 5 === 0) {
-          const pagoda = mergeGeometries([
-            new THREE.BoxGeometry(radius * 0.6, radius * 0.5, radius * 0.6).translate(0, radius * 0.25, 0),
-            new THREE.ConeGeometry(radius * 0.6, radius * 0.45, 4).rotateY(Math.PI / 4).translate(0, radius * 0.72, 0),
-          ].map((g) => g.toNonIndexed()))!;
-          add(pagoda, x, SEABED + height * 0.985, z, radius, (y, h) => (y > h * 0.5 ? tint('#4a3c37', haze, fade) : tint('#b4553f', haze, fade)));
+          models.at(x, SEABED + height * 0.965, z, k, () => shrine(models, radius * 0.72, 3, faded(fade)));
         }
       }
       const [sx, sz] = at(angle, distance);
@@ -322,24 +393,8 @@ export function sceneryGeometry(spec: ThemeSpec, city: CityData, extent: number)
       const [x, z] = at(rand() * Math.PI * 2, inner * (0.85 + rand() * 0.3));
       const radius = extent * (0.05 + rand() * 0.04),
         lift = extent * (0.22 + rand() * 0.18);
-      const underside = new THREE.ConeGeometry(radius, radius * 1.6, 7).rotateX(Math.PI).translate(0, -radius * 0.8, 0);
-      const top = new THREE.CylinderGeometry(radius, radius * 0.96, radius * 0.18, 7).translate(0, radius * 0.09, 0);
       const fade = aerial(Math.hypot(x - cx, z - cz)) * 0.6;
-      add(
-        mergeGeometries([underside.toNonIndexed(), top.toNonIndexed()])!,
-        x,
-        lift,
-        z,
-        radius,
-        (y) => (y > 0 ? tint('#6b9a5e', haze, fade) : tint('#7a7468', haze, fade + 0.1)),
-      );
-      underside.dispose();
-      top.dispose();
-      const pagoda = mergeGeometries([
-        new THREE.BoxGeometry(radius * 0.3, radius * 0.35, radius * 0.3).translate(0, radius * 0.35, 0),
-        new THREE.ConeGeometry(radius * 0.32, radius * 0.25, 4).rotateY(Math.PI / 4).translate(0, radius * 0.65, 0),
-      ].map((g) => g.toNonIndexed()))!;
-      add(pagoda, x, lift, z, radius, (y, h) => (y > h * 0.5 ? tint('#4a3c37', haze, fade) : tint('#b4553f', haze, fade)));
+      models.at(x, lift, z, 0, () => floatingIsland(models, noise, k * 7.3 + 1, radius, faded(fade)));
     }
   } else if (spec.scenery === 'alps') {
     // Snow-capped ranges with foothills, and a castle on a hill across the water.
@@ -372,25 +427,7 @@ export function sceneryGeometry(spec: ThemeSpec, city: CityData, extent: number)
     land.push(
       landform(noise, hazeColour, { x, z, rx: s * 5.2, rz: s * 4.2, height: s * 1.9, turn: angle, sharp: 0, cover: woodland('#55784f', '#8fa970', '#8d8f86', '#cfc5a8'), fade: 0.1 }, 9, 24),
     );
-    const keep: THREE.BufferGeometry[] = [new THREE.BoxGeometry(s * 1.6, s * 2.6, s * 1.2).translate(0, s * 1.3, 0)];
-    for (const [ox, oz] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ] as const)
-      keep.push(
-        new THREE.CylinderGeometry(s * 0.28, s * 0.3, s * 2.2, 8).translate(ox * s * 0.9, s * 2.2, oz * s * 0.7),
-        new THREE.ConeGeometry(s * 0.36, s * 0.7, 8).translate(ox * s * 0.9, s * 3.65, oz * s * 0.7),
-      );
-    add(
-      mergeGeometries(keep.map((g) => g.toNonIndexed()))!,
-      x,
-      -0.1,
-      z,
-      s * 4,
-      (y, h) => (y > h * 0.82 ? tint('#4d5967', haze, 0.12) : tint('#c2baa8', haze, 0.12)),
-    );
+    models.at(x, -0.1, z, angle, () => farCastle(models, s, faded(0.12)));
   } else {
     // Rolling headlands, and a neighbouring skyline across the bay.
     for (let k = 0; k < 26; k++) {
@@ -413,17 +450,15 @@ export function sceneryGeometry(spec: ThemeSpec, city: CityData, extent: number)
         }),
       );
     }
-    const towers: THREE.BufferGeometry[] = [];
     const angle = rand() * Math.PI * 2;
     for (let k = 0; k < 46; k++) {
       const [x, z] = at(angle + (rand() - 0.5) * 0.55, inner * (0.95 + rand() * 0.12));
       const h = extent * (0.03 + rand() ** 2 * 0.16),
         w = extent * (0.012 + rand() * 0.014);
-      towers.push(new THREE.BoxGeometry(w, h, w).translate(x, h / 2 - 0.1, z).toNonIndexed());
+      models.at(x, -0.1, z, 0, () => farTower(models, k, w, h, faded(0.35)));
     }
-    add(mergeGeometries(towers)!, 0, 0, 0, extent * 0.2, () => tint('#8a9db3', haze, 0.35));
   }
-  const flat = paintAndMerge(parts);
+  const flat = finished(models);
   const geometry = mergeGeometries([flat, ...land])!;
   flat.dispose();
   for (const g of land) g.dispose();

@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seedFromId, xorshift32, type CityBuilding, type CityData } from '@atlas/layout';
-import { THEMES, type Archetype, type CityTheme, type LampKind, type PartKind, type Tier, type TreeKind } from './themes';
+import { outline } from './sculpt';
+import { THEMES, WINDOW_CELL, type Archetype, type CityTheme, type Tier, type TreeKind } from './themes';
 import { ROOM_CN, ROOM_GRID } from './walls';
 import { VEHICLE_MODELS, VEHICLE_QUANT } from './vehicle-models';
 
-/** Parts with their own fixed stone or metal colour; the rest take a shade of the lens colour. */
-export const FIXED_PARTS: ReadonlySet<PartKind> = new Set(['platform', 'terrace', 'rooftop']);
-/** Parts that stand at the corners of a square top rather than wrapping the wall. */
-export const CORNER_PARTS: ReadonlySet<PartKind> = new Set(['turret', 'pinnacle', 'chimney', 'rooftop']);
+export { CORNER_PARTS, FIXED_PARTS, partGeometry } from './parts';
+export { boatGeometry, bridgeGeometry, cornerGeometry, depotGeometry, gateGeometry, lampGeometry, lotusGeometry } from './props';
+export { pavilionRoofGeometry } from './roofs';
 
 /**
  * Decorative architecture for the 3D city (plan §11.1, §11.5; ADR-038, ADR-039). Nothing
@@ -73,20 +73,6 @@ export function topExtent(a: Archetype): [number, number] {
   if (t.sides === 4) return [t.hx * t.taper, t.hz * t.taper];
   const apothem = t.hx * Math.cos(Math.PI / t.sides) * t.taper;
   return [apothem, apothem];
-}
-
-function outline(sides: Tier['sides'], hx: number, hz: number): [number, number][] {
-  if (sides === 4)
-    return [
-      [hx, hz],
-      [-hx, hz],
-      [-hx, -hz],
-      [hx, -hz],
-    ];
-  return Array.from({ length: sides }, (_, k) => {
-    const a = Math.PI / sides + (2 * Math.PI * k) / sides;
-    return [hx * Math.cos(a), hz * Math.sin(a)] as [number, number];
-  });
 }
 
 const ZERO = [0, 0, 0, 0] as const;
@@ -192,166 +178,18 @@ export function archetypeGeometry(a: Archetype): THREE.BufferGeometry {
   return shared(m.geometry(true), true);
 }
 
-/**
- * Accent part in a unit outline (corners at ±1 for 4 sides, circumradius 1 otherwise) and
- * unit height; the renderer scales it to the wall at the storey where it sits.
- */
-export function partGeometry(kind: PartKind, sides: Tier['sides']): THREE.BufferGeometry {
-  const m = new Mesher();
-  const unit = (y0: number, y1: number, h: number): Tier => ({ y0, y1, sides: 4, hx: h, hz: h, taper: 1, shade: 1 });
-  switch (kind) {
-    case 'band':
-      prism(m, [{ y0: 0, y1: 1, sides, hx: 1, hz: 1, taper: 1, shade: 1 }], true);
-      break;
-    case 'platform':
-      prism(m, [unit(0, 0.55, 1), unit(0.55, 1, 0.84)], true);
-      break;
-    case 'terrace':
-      // Three marble tiers, the top one ringed by a low balustrade.
-      prism(m, [unit(0, 0.3, 1), unit(0.3, 0.6, 0.9), unit(0.6, 0.86, 0.8)], true);
-      shell(m, 4, 0.8, 0.75, 0.86, 1.06);
-      break;
-    case 'eave':
-      eave(m, sides);
-      break;
-    case 'crenel': {
-      prism(m, [{ y0: 0, y1: 0.45, sides, hx: 1, hz: 1, taper: 1, shade: 1 }], true);
-      const band = m.geometry(false),
-        teeth = merlons(sides);
-      const merged = mergeFlat([band, teeth]);
-      band.dispose();
-      teeth.dispose();
-      return merged;
-    }
-    default:
-      return cornerPartGeometry(kind);
-  }
-  return shared(m.geometry(false), false);
-}
-
-/** A ring wall between two square outlines (balustrades, parapets). */
-function shell(m: Mesher, sides: Tier['sides'], outer: number, inner: number, y0: number, y1: number) {
-  const a = outline(sides, outer, outer),
-    b = outline(sides, inner, inner);
-  for (let i = 0; i < a.length; i++) {
-    const j = (i + 1) % a.length;
-    const out = v3((a[i]![0] + a[j]![0]) / 2, 0, (a[i]![1] + a[j]![1]) / 2);
-    m.quad([v3(a[i]![0], y0, a[i]![1]), v3(a[j]![0], y0, a[j]![1]), v3(a[j]![0], y1, a[j]![1]), v3(a[i]![0], y1, a[i]![1])], out);
-    m.quad([v3(b[i]![0], y0, b[i]![1]), v3(b[j]![0], y0, b[j]![1]), v3(b[j]![0], y1, b[j]![1]), v3(b[i]![0], y1, b[i]![1])], out.clone().negate());
-    m.quad([v3(a[i]![0], y1, a[i]![1]), v3(a[j]![0], y1, a[j]![1]), v3(b[j]![0], y1, b[j]![1]), v3(b[i]![0], y1, b[i]![1])], UP);
-  }
-}
+/** The bay size of each window pattern, as a GLSL expression of `style`. */
+const WINDOW_SIZES = WINDOW_CELL.reduceRight<string>((rest, [w, h], style) => (rest ? `style == ${style}.0 ? vec2(${w}, ${h}) : ${rest}` : `vec2(${w}, ${h})`), '');
 
 /**
- * Corner furniture in a unit cell standing on y = 0, coloured per vertex (white takes the
- * instance's lens shade; dark caps stay dark): castle turrets, gothic pinnacles, chimneys and
- * modern rooftop plant.
+ * Added to a building's ground-storey kind when it has modelled balconies, so the shader does
+ * not draw painted ones as well.
  */
-function cornerPartGeometry(kind: PartKind): THREE.BufferGeometry {
-  const body = new THREE.Color('#ffffff'),
-    cap = new THREE.Color('#5a5f66'),
-    soot = new THREE.Color('#6b5d55');
-  let parts: [THREE.BufferGeometry, THREE.Color][];
-  if (kind === 'turret')
-    parts = [
-      [new THREE.CylinderGeometry(0.42, 0.46, 0.72, 10).translate(0, 0.36, 0), body],
-      [new THREE.CylinderGeometry(0.5, 0.5, 0.06, 10).translate(0, 0.73, 0), body],
-      [new THREE.ConeGeometry(0.52, 0.42, 10).translate(0, 0.97, 0), cap],
-    ];
-  else if (kind === 'pinnacle')
-    parts = [
-      [new THREE.BoxGeometry(0.5, 0.32, 0.5).translate(0, 0.16, 0), body],
-      [new THREE.ConeGeometry(0.3, 0.68, 6).translate(0, 0.66, 0), body],
-    ];
-  else if (kind === 'chimney')
-    parts = [
-      [new THREE.BoxGeometry(0.6, 0.86, 0.6).translate(0, 0.43, 0), body],
-      [new THREE.BoxGeometry(0.76, 0.14, 0.76).translate(0, 0.93, 0), soot],
-    ];
-  else
-    parts = [
-      [new THREE.BoxGeometry(1, 0.62, 0.8).translate(0, 0.31, 0), new THREE.Color('#a3a8ab')],
-      [new THREE.CylinderGeometry(0.3, 0.3, 0.12, 10).translate(0.18, 0.68, 0), new THREE.Color('#7d8488')],
-    ];
-  const merged = mergeFlat(
-    parts.map(([g]) => g),
-    parts.map(([, c]) => c),
-  );
-  for (const [g] of parts) g.dispose();
-  return merged;
-}
+export const REAL_BALCONIES = 8;
 
-/** Flared hip skirt whose corners turn up: the eave of a pagoda storey. */
-function eave(m: Mesher, sides: Tier['sides']) {
-  const corners = outline(sides, 1, 1);
-  // Subdivide only as much as the upturned corners need: tens of thousands of eaves are drawn.
-  const steps = sides === 4 ? 3 : sides === 8 ? 2 : 1;
-  const lift = sides === 12 ? 0 : 0.55;
-  const ringOf = (radius: number, y: number, curl: boolean) => {
-    const points: THREE.Vector3[] = [];
-    for (let i = 0; i < corners.length; i++) {
-      const [ax, az] = corners[i]!,
-        [bx, bz] = corners[(i + 1) % corners.length]!;
-      for (let s = 0; s < steps; s++) {
-        const t = s / steps;
-        const up = curl ? lift * (2 * t - 1) ** 4 : 0;
-        points.push(v3((ax + (bx - ax) * t) * radius, y + up, (az + (bz - az) * t) * radius));
-      }
-    }
-    return points;
-  };
-  const outer = ringOf(1, 0, true),
-    top = ringOf(0.7, 1, false),
-    under = ringOf(0.7, 0.42, false);
-  for (let i = 0; i < outer.length; i++) {
-    const j = (i + 1) % outer.length;
-    m.quad([outer[i]!, outer[j]!, top[j]!, top[i]!], UP);
-    m.quad([outer[i]!, outer[j]!, under[j]!, under[i]!], DOWN);
-    m.tri([v3(0, 1, 0), top[i]!, top[j]!], UP);
-  }
-}
-
-/** Battlement merlons on a unit outline, from y 0.45 to 1. */
-function merlons(sides: Tier['sides']): THREE.BufferGeometry {
-  const corners = outline(sides, 1, 1);
-  const parts: THREE.BufferGeometry[] = [];
-  const along = sides === 4 ? [1 / 6, 0.5, 5 / 6] : [0.5];
-  const place = new THREE.Matrix4(),
-    q = new THREE.Quaternion();
-  for (let i = 0; i < corners.length; i++) {
-    const [ax, az] = corners[i]!,
-      [bx, bz] = corners[(i + 1) % corners.length]!;
-    const angle = Math.atan2(-(bz - az), bx - ax);
-    for (const t of along) {
-      const x = ax + (bx - ax) * t,
-        z = az + (bz - az) * t;
-      place.compose(v3(x * 0.9, 0.725, z * 0.9), q.setFromAxisAngle(UP, angle), v3(sides === 4 ? 0.36 : 0.3, 0.55, 0.2));
-      parts.push(new THREE.BoxGeometry(1, 1, 1).applyMatrix4(place));
-    }
-  }
-  const merged = mergeFlat(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/** Merge geometries as flat position + normal (+ colour) triangle soup. */
-function mergeFlat(parts: THREE.BufferGeometry[], colours?: readonly THREE.Color[]): THREE.BufferGeometry {
-  const flat = parts.map((p, i) => {
-    const g = p.index ? p.toNonIndexed() : p.clone();
-    for (const name of Object.keys(g.attributes)) if (name !== 'position') g.deleteAttribute(name);
-    g.computeVertexNormals();
-    if (colours) {
-      const c = colours[i]!,
-        n = g.getAttribute('position').count,
-        values = new Float32Array(n * 3);
-      for (let k = 0; k < n; k++) values.set([c.r, c.g, c.b], k * 3);
-      g.setAttribute('color', new THREE.BufferAttribute(values, 3));
-    }
-    return g;
-  });
-  const merged = mergeGeometries(flat)!;
-  for (const g of flat) g.dispose();
-  return shared(merged, false);
+/** Storeys the facade shader fits to a wall `height` tall: `balcony` parts line up with them. */
+export function windowRows(windows: number, height: number): number {
+  return Math.max(1, Math.floor(height / WINDOW_CELL[windows]![1] + 0.5));
 }
 
 type Slot = { value: THREE.Texture | null };
@@ -496,9 +334,7 @@ float atlasFx0 = dFdx(vAtlasFace.x), atlasFx1 = dFdy(vAtlasFace.x);
   vec3 atlasWall = diffuseColor.rgb * vAtlasShade;
 #if ATLAS_WINDOWS
   float style = floor(vAtlasStyle.x + 0.5);
-  vec2 size = style == 1.0 ? vec2(0.34, 0.3) : style == 2.0 ? vec2(0.15, 0.3) : style == 3.0 ? vec2(0.13, 0.22)
-    : style == 4.0 ? vec2(0.24, 0.42) : style == 5.0 ? vec2(0.2, 0.4) : style == 6.0 ? vec2(0.24, 0.36)
-    : style == 7.0 ? vec2(0.16, 0.26) : style == 8.0 ? vec2(0.18, 0.34) : style == 9.0 ? vec2(0.26, 0.36) : vec2(0.2, 0.3);
+  vec2 size = ${WINDOW_SIZES};
   vec2 count = max(vec2(1.0), floor(vec2(vAtlasFaceSize.x, vAtlasFaceSize.y) / size + 0.5));
   vec2 cell = vec2(vAtlasFace.x, vAtlasFace.z) * count;
   vec2 f = fract(cell);
@@ -568,7 +404,7 @@ float atlasFx0 = dFdx(vAtlasFace.x), atlasFx1 = dFdy(vAtlasFace.x);
   float atlasLit = step(style == 4.0 ? 0.9 : 0.95, atlasNoise);
   atlasGlass = mix(atlasGlass, vec3(1.0, 0.86, 0.58), atlasLit * 0.75);
   float atlasRail = 0.0, atlasSlab = 0.0, atlasUnder = 0.0;
-  if ((style == 0.0 || style == 3.0) && fract(vAtlasStyle.y * 53.0) > 0.45 && mod(floor(cell.x), 2.0) < 0.5) {
+  if (vAtlasStyle.z < 7.5 && (style == 0.0 || style == 3.0) && fract(vAtlasStyle.y * 53.0) > 0.45 && mod(floor(cell.x), 2.0) < 0.5) {
     // Balconies on alternate bays of about half the punched-window buildings: a pale
     // slab with its shadow on the wall below, and a frosted balustrade across the window.
     atlasSlab = atlasBox(f, fw, vec2(-0.1, atlasLo.y - 0.09), vec2(1.1, atlasLo.y - 0.03));
@@ -713,7 +549,7 @@ float atlasFx0 = dFdx(vAtlasFace.x), atlasFx1 = dFdy(vAtlasFace.x);
   }
   // Ground storey (world units along the face and above the body base): a glass lobby, an
   // open colonnade, an arcade of round arches, or a front door with a step.
-  float baseKind = floor(vAtlasStyle.z + 0.5);
+  float baseKind = mod(floor(vAtlasStyle.z + 0.5), 8.0);
   vec2 bp = vec2(vAtlasFace.x * vAtlasFaceSize.x, vAtlasY);
   vec2 bfw = max(fwidth(bp), vec2(1e-4));
   float band = facade * (1.0 - smoothstep(0.56 - bfw.y, 0.56 + bfw.y, bp.y));
@@ -814,7 +650,7 @@ if (atlasGlassMask > 0.001) {
 #include <envmap_fragment>`,
       );
   };
-  material.customProgramCacheKey = () => `atlas-facade-13-${detail ? 1 : 0}-${weather ? 1 : 0}-${walls ? 1 : 0}-${rooms ? 1 : 0}`;
+  material.customProgramCacheKey = () => `atlas-facade-14-${detail ? 1 : 0}-${weather ? 1 : 0}-${walls ? 1 : 0}-${rooms ? 1 : 0}`;
   return material;
 }
 
@@ -1005,7 +841,8 @@ export function cityDecor(city: CityData, theme: CityTheme = 'modern'): Decor {
     if (spec.walls !== 'none' && walled.has(d.id)) {
       // A town wall on the package's outer border cell, with a tower at each corner.
       const base = groundLevel(d.depth),
-        inset = 0.12;
+        // Far enough in that the walls meet inside the corner towers.
+        inset = 0.2;
       // The south wall opens on a gate: a paifang archway or a castle gatehouse.
       const gap = 0.7,
         half = (w - 2 * inset) / 2 - gap;
@@ -1273,31 +1110,6 @@ function boats(city: CityData, decor: Decor) {
       tint: next() % BOAT_PAINTS.length,
     });
   }
-}
-
-/** A sailing boat about 1.5 cells long: a tapered hull, a mast and two sails, 18 triangles. */
-export function boatGeometry(): THREE.BufferGeometry {
-  const hull = new THREE.BoxGeometry(1.5, 0.16, 0.42).translate(0, 0.05, 0);
-  const at = hull.getAttribute('position');
-  // Pinch the bow and tuck the keel in.
-  for (let i = 0; i < at.count; i++) {
-    if (at.getX(i) > 0) at.setZ(i, at.getZ(i) * 0.12);
-    if (at.getY(i) < 0) at.setXYZ(i, at.getX(i) * 0.8, at.getY(i), at.getZ(i) * 0.6);
-  }
-  const sail = (x0: number, x1: number, top: number) => {
-    const g = new THREE.BufferGeometry();
-    // Both windings, so the sail shows from either side without a double-sided material.
-    const a = [x0, 0.2, 0],
-      b = [x1, 0.2, 0],
-      c = [x0, top, 0];
-    g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...b], 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1], 3));
-    return g;
-  };
-  const parts = [hull, sail(0.05, -0.62, 1.5), sail(0.12, 0.66, 1.15)];
-  const merged = mergeFlat(parts, [new THREE.Color('#8a6a48'), new THREE.Color('#ffffff'), new THREE.Color('#f2f2f2')]);
-  for (const p of parts) p.dispose();
-  return merged;
 }
 
 /**
@@ -1674,218 +1486,4 @@ function paint(g: THREE.BufferGeometry, colour: (y: number, x: number, z: number
   }
   if (g.getAttribute('uv')) g.deleteAttribute('uv');
   return g.setAttribute('color', new THREE.BufferAttribute(values, 3));
-}
-
-/** Street furniture with vertex colours, standing on y = 0. */
-export function lampGeometry(kind: LampKind): THREE.BufferGeometry {
-  const dark = new THREE.Color('#3d434a'),
-    glow = new THREE.Color('#fff0c2'),
-    stone = new THREE.Color('#b9b2a4');
-  let parts: [THREE.BufferGeometry, THREE.Color][];
-  if (kind === 'street')
-    parts = [
-      [new THREE.CylinderGeometry(0.014, 0.02, 0.62, 5).translate(0, 0.31, 0), dark],
-      [new THREE.BoxGeometry(0.15, 0.018, 0.018).translate(0.07, 0.61, 0), dark],
-      [new THREE.BoxGeometry(0.08, 0.025, 0.05).translate(0.14, 0.595, 0), glow],
-    ];
-  else if (kind === 'lantern')
-    parts = [
-      [new THREE.BoxGeometry(0.13, 0.05, 0.13).translate(0, 0.025, 0), stone],
-      [new THREE.CylinderGeometry(0.03, 0.035, 0.14, 6).translate(0, 0.12, 0), stone],
-      [new THREE.BoxGeometry(0.11, 0.09, 0.11).translate(0, 0.235, 0), glow],
-      [new THREE.ConeGeometry(0.11, 0.07, 4).rotateY(Math.PI / 4).translate(0, 0.315, 0), new THREE.Color('#6b6458')],
-    ];
-  else
-    parts = [
-      [new THREE.CylinderGeometry(0.014, 0.022, 0.45, 5).translate(0, 0.225, 0), dark],
-      [new THREE.BoxGeometry(0.06, 0.08, 0.06).translate(0, 0.49, 0), glow],
-      [new THREE.ConeGeometry(0.055, 0.05, 4).rotateY(Math.PI / 4).translate(0, 0.555, 0), dark],
-    ];
-  const merged = mergeFlat(
-    parts.map(([g]) => g),
-    parts.map(([, c]) => c),
-  );
-  for (const [g] of parts) g.dispose();
-  return merged;
-}
-
-/** Corner tower of a package's town wall, standing on y = 0. */
-export function cornerGeometry(walls: 'eastern' | 'western'): THREE.BufferGeometry {
-  let parts: [THREE.BufferGeometry, THREE.Color][];
-  if (walls === 'eastern') {
-    const roof = new Mesher();
-    eave(roof, 4);
-    parts = [
-      [new THREE.BoxGeometry(0.44, 0.36, 0.44).translate(0, 0.18, 0), new THREE.Color('#b4553f')],
-      [roof.geometry(false).scale(0.34, 0.2, 0.34).translate(0, 0.34, 0), new THREE.Color('#c8a24e')],
-      [new THREE.ConeGeometry(0.16, 0.14, 4).rotateY(Math.PI / 4).translate(0, 0.6, 0), new THREE.Color('#c8a24e')],
-    ];
-  } else
-    parts = [
-      [new THREE.CylinderGeometry(0.28, 0.3, 0.6, 10).translate(0, 0.3, 0), new THREE.Color('#b3ab9b')],
-      [new THREE.ConeGeometry(0.34, 0.42, 10).translate(0, 0.81, 0), new THREE.Color('#4d5967')],
-    ];
-  const merged = mergeFlat(
-    parts.map(([g]) => g),
-    parts.map(([, c]) => c),
-  );
-  for (const [g] of parts) g.dispose();
-  return merged;
-}
-
-/** Unit eave for harbour depots (4 sides): outline ±1, height 1. */
-export function depotEaveGeometry(): THREE.BufferGeometry {
-  const m = new Mesher();
-  eave(m, 4);
-  return shared(m.geometry(false), false);
-}
-
-/** Unit gable roof: ridge along x at y = 1, eaves on z = ±0.5. */
-export function gableGeometry(): THREE.BufferGeometry {
-  const v = [
-    // slopes
-    [-0.5, 0, 0.5], [0.5, 0, 0.5], [0.5, 1, 0], [-0.5, 0, 0.5], [0.5, 1, 0], [-0.5, 1, 0],
-    [0.5, 0, -0.5], [-0.5, 0, -0.5], [-0.5, 1, 0], [0.5, 0, -0.5], [-0.5, 1, 0], [0.5, 1, 0],
-    // gables
-    [0.5, 0, 0.5], [0.5, 0, -0.5], [0.5, 1, 0], [-0.5, 0, -0.5], [-0.5, 0, 0.5], [-0.5, 1, 0],
-  ].flat();
-  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
-/** An arched footbridge one unit long (along z), deck in stone, vermilion rails. */
-export function bridgeGeometry(): THREE.BufferGeometry {
-  const parts: [THREE.BufferGeometry, THREE.Color][] = [];
-  const deck = new THREE.Color('#d8d0c0'),
-    rail = new THREE.Color('#b4553f');
-  const steps = 8;
-  for (let i = 0; i < steps; i++) {
-    const t0 = i / steps,
-      t1 = (i + 1) / steps;
-    const z0 = t0 - 0.5,
-      z1 = t1 - 0.5,
-      y0 = 0.03 + 0.15 * Math.sin(Math.PI * t0),
-      y1 = 0.03 + 0.15 * Math.sin(Math.PI * t1);
-    const length = Math.hypot(z1 - z0, y1 - y0),
-      angle = Math.atan2(y1 - y0, z1 - z0),
-      cz = (z0 + z1) / 2,
-      cy = (y0 + y1) / 2;
-    const at = (g: THREE.BufferGeometry, x: number, lift: number) =>
-      g.applyMatrix4(new THREE.Matrix4().makeRotationX(-angle).setPosition(x, cy + lift, cz));
-    parts.push([at(new THREE.BoxGeometry(0.26, 0.035, length + 0.01), 0, 0), deck]);
-    parts.push([at(new THREE.BoxGeometry(0.02, 0.02, length + 0.01), 0.12, 0.07), rail]);
-    parts.push([at(new THREE.BoxGeometry(0.02, 0.02, length + 0.01), -0.12, 0.07), rail]);
-  }
-  for (const z of [-0.5, -0.25, 0, 0.25, 0.5])
-    for (const x of [0.12, -0.12]) {
-      const y = 0.03 + 0.15 * Math.sin(Math.PI * (z + 0.5));
-      parts.push([new THREE.BoxGeometry(0.025, 0.08, 0.025).translate(x, y + 0.04, z), rail]);
-    }
-  const merged = mergeFlat(
-    parts.map(([g]) => g),
-    parts.map(([, c]) => c),
-  );
-  for (const [g] of parts) g.dispose();
-  return merged;
-}
-
-/** A floating lotus pad with a pink bud. */
-export function lotusGeometry(): THREE.BufferGeometry {
-  const parts: [THREE.BufferGeometry, THREE.Color][] = [
-    [new THREE.CylinderGeometry(0.07, 0.07, 0.006, 9, 1, false, 0.4, Math.PI * 1.8), new THREE.Color('#4f8a4b')],
-    [new THREE.SphereGeometry(0.022, 6, 4).scale(1, 1.3, 1).translate(0.02, 0.022, 0.01), new THREE.Color('#f1a9bd')],
-  ];
-  const merged = mergeFlat(
-    parts.map(([g]) => g),
-    parts.map(([, c]) => c),
-  );
-  for (const [g] of parts) g.dispose();
-  return merged;
-}
-
-/** A gate in a package's south wall: an eastern paifang, or a western gatehouse. */
-export function gateGeometry(walls: 'eastern' | 'western'): THREE.BufferGeometry {
-  let parts: [THREE.BufferGeometry, THREE.Color][];
-  if (walls === 'eastern') {
-    const red = new THREE.Color('#b4553f'),
-      gold = new THREE.Color('#c8a24e'),
-      teal = new THREE.Color('#2f5d62');
-    const roof = (w: number, y: number) => {
-      const m = new Mesher();
-      eave(m, 4);
-      return shared(m.geometry(false), false).scale(w, 0.1, 0.12).translate(0, y, 0);
-    };
-    parts = [];
-    for (const x of [-0.55, -0.2, 0.2, 0.55]) parts.push([new THREE.BoxGeometry(0.05, x * x < 0.1 ? 0.5 : 0.38, 0.05).translate(x, x * x < 0.1 ? 0.25 : 0.19, 0), red]);
-    parts.push([new THREE.BoxGeometry(0.5, 0.06, 0.07).translate(0, 0.44, 0), teal], [new THREE.BoxGeometry(1.2, 0.05, 0.07).translate(0, 0.33, 0), teal]);
-    parts.push([roof(0.3, 0.5), gold], [roof(0.22, 0.38).translate(-0.38, 0, 0), gold], [roof(0.22, 0.38).translate(0.38, 0, 0), gold]);
-  } else {
-    const stone = new THREE.Color('#b5ad9d'),
-      slate = new THREE.Color('#4d5967'),
-      dark = new THREE.Color('#3a332c');
-    parts = [
-      [new THREE.BoxGeometry(0.62, 0.42, 0.3).translate(0, 0.21, 0), stone],
-      [new THREE.BoxGeometry(0.2, 0.28, 0.32).translate(0, 0.14, 0), dark],
-    ];
-    for (const x of [-0.45, 0.45])
-      parts.push(
-        [new THREE.CylinderGeometry(0.17, 0.19, 0.62, 10).translate(x, 0.31, 0), stone],
-        [new THREE.ConeGeometry(0.21, 0.32, 10).translate(x, 0.78, 0), slate],
-      );
-    for (const x of [-0.24, -0.08, 0.08, 0.24]) parts.push([new THREE.BoxGeometry(0.09, 0.07, 0.3).translate(x, 0.455, 0), stone]);
-  }
-  const merged = mergeFlat(
-    parts.map(([g]) => g),
-    parts.map(([, c]) => c),
-  );
-  for (const [g] of parts) g.dispose();
-  return merged;
-}
-
-/**
- * The eastern role roof for source files: still a four-sided pointed roof (the legend's △),
- * but with concave slopes, upturned corners and a finial, like a pavilion's. Its footprint and
- * height match the plain pyramid (half 0.48, 0.44 high), turned to sit as the pyramid does.
- */
-export function pavilionRoofGeometry(): THREE.BufferGeometry {
-  const m = new Mesher();
-  const corners = outline(4, 1, 1);
-  const rings = [
-    { r: 0.5, y: -0.22, lift: 0.07 },
-    { r: 0.36, y: -0.1, lift: 0.025 },
-    { r: 0.2, y: 0.04, lift: 0 },
-    { r: 0.07, y: 0.16, lift: 0 },
-  ];
-  const steps = 3;
-  const ringPoints = rings.map(({ r, y, lift }) => {
-    const points: THREE.Vector3[] = [];
-    for (let i = 0; i < 4; i++) {
-      const [ax, az] = corners[i]!,
-        [bx, bz] = corners[(i + 1) % 4]!;
-      for (let k = 0; k < steps; k++) {
-        const t = k / steps;
-        points.push(v3((ax + (bx - ax) * t) * r, y + lift * (2 * t - 1) ** 4, (az + (bz - az) * t) * r));
-      }
-    }
-    return points;
-  });
-  for (let k = 0; k + 1 < ringPoints.length; k++) {
-    const a = ringPoints[k]!,
-      b = ringPoints[k + 1]!;
-    for (let i = 0; i < a.length; i++) {
-      const j = (i + 1) % a.length;
-      m.quad([a[i]!, a[j]!, b[j]!, b[i]!], UP);
-    }
-  }
-  const last = ringPoints.at(-1)!;
-  for (let i = 0; i < last.length; i++) m.tri([v3(0, 0.2, 0), last[i]!, last[(i + 1) % last.length]!], UP);
-  const roof = shared(m.geometry(false), false).applyMatrix4(new THREE.Matrix4().makeRotationY(-Math.PI / 4));
-  const finial = new THREE.SphereGeometry(0.035, 6, 4).translate(0, 0.22, 0);
-  finial.deleteAttribute('uv');
-  finial.deleteAttribute('normal');
-  const merged = mergeGeometries([roof, mergeVertices(finial)])!;
-  roof.dispose();
-  finial.dispose();
-  return merged;
 }

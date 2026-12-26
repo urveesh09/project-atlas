@@ -41,6 +41,26 @@ Agents: read [AGENTS.md](../AGENTS.md).
   and the hosted gates failed on PR #77 for reasons outside that PR. The scan policy is
   unchanged. The CI image and hosted checks on the PR head are the acceptance evidence.
 
+### City models, round 4 (2026-12-24)
+
+- [ADR-110](adr/ADR-110-city-models-round-4.md), 2026-12-24: every building part, role roof,
+  street prop and distant building remodelled with a small modelling kit.
+  - Nine new kinds of part (pilasters, spines, crowns, balconies, entrances, colonnades,
+    buttresses, bay windows, porches); source roofs follow the plan of the tower below.
+  - Heights, lens colours, roof meanings and layout are unchanged.
+  - Buildings that are small on screen, and cities over 1,600 files, draw lighter models.
+  - Zebra crossings and lane dashes no longer break into speckle.
+  - No analyzer, schema or baseline change.
+
+  Evidence (2026-12-24, Windows, Node 24.22.1):
+  - `pnpm verify` with browser tests: 100 files, 1142 tests passed, 95 skipped;
+  - viewer journeys 64/64 in Chromium, Firefox and WebKit;
+  - demo-site check clean;
+  - on a GT 730, every view measured holds the 16.7 ms display cap. Median GPU time per frame
+    rises 7 to 17 % in the wide views and 13 to 40 % at street level and closer, so the expanded city draws
+    at 7 to 12 % lower resolution per side on that card. Larger repositories and other GPUs
+    were not measured.
+
 ### First-run clarity (2026-12-02)
 
 - [ADR-109](adr/ADR-109-first-run-clarity.md), 2026-12-02: changes from the product audit.

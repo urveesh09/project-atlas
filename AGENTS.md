@@ -187,8 +187,11 @@ must be green before a change counts as verified.
   rehearsal's nft check real. ADR-108 pins Debian 13.7's fixed glibc in every image's
   `patched` stage and PostgreSQL client 17.12 in the backup tools. When Debian withdraws a
   pinned version, read the current one with `apt-cache policy` inside the pinned base.
+  ADR-109 reorders the first screen around *Where to look first*. ADR-110 remodels the city:
+  build new shapes with the `Sculpt` kit (`city/sculpt.ts`), keep a part's fine and light
+  models to one outline (`parts.ts`), and let a roof cover the wall top or stand inside it.
   ADR-112 moves every image to Node 24.24.0, glibc 2.41-12+deb13u6 and OpenSSL 3.5.10.
-  ADR-109 to ADR-111 are in open pull requests. Allocate ADR-113 next.
+  ADR-111 is in an open pull request. Allocate ADR-113 next.
 - Commit messages explain why. Never skip hooks.
 
 ## 6. Known pitfalls
