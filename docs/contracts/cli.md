@@ -28,6 +28,8 @@ atlas findings <report> --artifact <dir> --commit <full-oid> --out <quality.json
 atlas review-architecture <artifact-dir> --policy <policy.json> --commit <full-oid>
                --out <review.json> [--baseline <earlier-full-oid>] [--markdown]
                [--fail-on new|all] [--json]
+atlas review-change <artifact-dir> --out <review.md> [--base <full-oid>] [--commit <full-oid>]
+               [--policy <policy.json>] [--fail-on new] [--link-base <https-url/>] [--json]
 ```
 
 `doctor` requires the Node 24 major and recommends at least 24.22.1, matching the
@@ -95,6 +97,23 @@ Output must be new and outside the artifact (including resolved parent aliases).
 Exit 0 is a successful import, not a clean scan; 2 means dropped records (duplicates
 alone stay 0); 1 is failure, 64 usage, 130 cancelled. Read the
 [guide](../guides/external-findings.md) for limits, privacy and interpretation.
+
+## Change review (ADR-113)
+
+`atlas review-change <artifact> --out <review.md>` compares two snapshots of one artifact and
+writes a bounded Markdown report for a pull request. `--commit` defaults to the selected commit
+and `--base` to the snapshot before it; both take full commit IDs in history order. It reads the
+artifact and the optional policy only. The output must be new and outside the artifact.
+
+`--policy` adds the dependency rules of an [architecture policy](../guides/architecture-review.md).
+`--link-base` links each position; it must be an https address ending in `/`, for example
+`https://github.com/<owner>/<repo>/blob/<commit>/`. `--json` prints the counts and whether the
+change is blocked.
+
+Exit 0 means every supported file and import was analyzed, 2 that some could not be, and 3,
+only with `--fail-on new`, that the change adds or enlarges an import cycle or breaks a rule. A
+policy without a cycle rule does not block on cycles. Errors, usage and cancellation remain
+1/64/130. Read the [guide](../guides/change-review.md) for what the report leaves out.
 
 ## Scan evidence and provenance (ADR-086)
 

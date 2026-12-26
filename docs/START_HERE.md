@@ -37,6 +37,8 @@ For team boundaries, [architecture review](guides/architecture-review.md) evalua
 explicit policies offline and produces JSON/Markdown reports with optional CI blocking.
 Open the JSON in [the city's architecture review panel](guides/architecture-city.md)
 to inspect evidence and jump between current and baseline files.
+For pull requests, the [change review](guides/change-review.md) comments with who imports the
+changed files and which cycles, dependencies and rule breaks are new.
 
 1. Install **Node.js 24.22.1**: <https://nodejs.org/en/download> (choose v24.22.1). Check
    with `node --version`.

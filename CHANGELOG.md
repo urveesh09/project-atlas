@@ -54,6 +54,10 @@ change is in [docs/implementation-status.md](docs/implementation-status.md) and 
   towers readable from across the city. Grass, sand, asphalt, plazas and walls carry
   surface texture and weathering, and glass catches the sun. Height, lens colour and
   roof role are unchanged.
+- A change review for pull requests ([ADR-113](docs/adr/ADR-113-change-review-for-pull-requests.md)):
+  a GitHub Action and `atlas review-change` report who imports the changed files, which of them
+  no test imports, and which import cycles, unresolved imports, package dependencies,
+  third-party packages and rule breaks are new. It only reports unless `fail-on: new` is set.
 - Offline architecture review (`atlas review-architecture`): explicit file-role/path/
   package boundaries, baseline relation and static-cycle component comparison,
   bounded source-free JSON/Markdown, and opt-in CI policy failure (ADR-089).

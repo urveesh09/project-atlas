@@ -102,7 +102,7 @@ an ADR first.
 | `packages/analyzer-ts`, `analyzer-py`, `analyzer-core` | TS/JS and Python facts and resolution; snapshot/history orchestration (`analyzeCommit`) |
 | `packages/graph`, `history`, `layout` | Aggregation/SCCs/queries; lineage and churn; deterministic integer city layout |
 | `packages/artifact` | Packing, verification and loading (Node and browser) |
-| `packages/cli` | `atlas doctor/analyze/inspect/verify/serve/findings/scan-evidence/verify-scan/review-findings/review-architecture/workspace` |
+| `packages/cli` | `atlas doctor/analyze/inspect/verify/serve/findings/scan-evidence/verify-scan/review-findings/review-architecture/review-change/workspace` |
 | `packages/control` | Hosted control plane: migrations, roles, storage, publications, GitHub budget |
 | `apps/api`, `apps/worker`, `apps/web` | Hosted HTTP API; coordinator and sandboxes; React/Three.js viewer |
 | `deploy/` | Sandbox and API images, development stack; `production/` reference kit and validation tooling |
@@ -161,7 +161,10 @@ must be green before a change counts as verified.
   acceptance measurements from a clean working tree; each sample uses a fresh process
   (ADR-037).
 - New decisions get the next ADR number and the existing format: Date/Status,
-  Evidence and cause, Decision, Verification.
+  Evidence and cause, Decision, Verification. The next number is one above the highest in
+  `docs/adr` and in every open pull request.
+  ADR-113 adds `review-change` and the pull request action (`action.yml`,
+  `scripts/change-review-action.mjs`, [guide](docs/guides/change-review.md)).
   ADR-090/091 record the architecture viewer and local workspace formats.
   ADR-092 records browser test isolation. ADR-093 pins the corrected Debian image
   packages. ADR-094 adds workspace import in the city and ADR-095 adds local draft

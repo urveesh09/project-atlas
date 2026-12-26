@@ -77,13 +77,12 @@ decisions. Cross-artifact issue databases, other producers, city overlays and
 authenticated team workspaces remain future work. Context fingerprints are best-effort evidence continuity;
 no disappearing result is automatically resolved. Existing V0.1 acceptance work is unchanged.
 
-- **Review a change.** Compare now shows dependency changes with import positions
+- **Review a change.** The [change review](guides/change-review.md) comments on pull requests
+  (ADR-113). Compare now shows dependency changes with import positions
   (ADR-097) and follows static consumer paths for a selected file in either snapshot
   (ADR-098). Test the workflow with reviewers using their own changes.
 - **Onboarding routes.** Extend the guided start into team-written sequences (entry point,
   package, dependencies, relevant tests) with explanations and saved camera positions.
-- **Architecture rules.** Teams declare allowed package boundaries and get evidence when a
-  new dependency or cycle breaks one.
 - **Persistent review workspace.** Baselines, decisions, notes and review history kept
   across weeks, with private access. Hosted private repositories are beyond V0.1.
 - **Change briefing.** Compare can export a bounded Markdown brief with observed
