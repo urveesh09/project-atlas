@@ -1,0 +1,18 @@
+# A ruined abbey window among fallen stones (western).
+def stone(m) = m | mat("stone", color=(0.70, 0.66, 0.58))
+def lancet(x, w, h, b=0.14) = [(x - w, b), (x + w, b), (x + w, h), (x + 0.72 * w, h + 0.55 * w), (x + 0.36 * w, h + 1.05 * w), (x, h + 1.4 * w), (x - 0.36 * w, h + 1.05 * w), (x - 0.72 * w, h + 0.55 * w), (x - w, h)]
+_wall = extrude2d([(-0.6, 0), (0.62, 0), (0.62, 0.34), (0.55, 0.42), (0.52, 0.58), (0.42, 0.66), (0.4, 0.86), (0.28, 1.02), (0.16, 1.17), (0, 1.27), (-0.16, 1.17), (-0.28, 1.02), (-0.4, 0.8), (-0.44, 0.52), (-0.54, 0.45), (-0.6, 0.22)], -0.06, 0.06, holes=[lancet(-0.155, 0.1, 0.62), lancet(0.155, 0.1, 0.62), [(0.09 * cos(pi * i / 4), 0.93 + 0.09 * sin(pi * i / 4)) for i in range(8)]])
+wall = stone(_wall | rot(90, 0, 0))
+_rim = extrude2d(lancet(-0.155, 0.125, 0.62, 0.11), -0.075, 0.075, holes=[lancet(-0.155, 0.1, 0.62)]) | rot(90, 0, 0)
+rims = _rim | add(_rim | move(0.31, 0, 0)) | mat("stone_light", color=(0.86, 0.82, 0.74))
+rose = extrude2d([(0.12 * cos(pi * i / 4), 0.93 + 0.12 * sin(pi * i / 4)) for i in range(8)], -0.075, 0.075, holes=[[(0.09 * cos(pi * i / 4), 0.93 + 0.09 * sin(pi * i / 4)) for i in range(8)]]) | rot(90, 0, 0) | mat("stone_light", color=(0.86, 0.82, 0.74))
+_buttress = loft([(0, [(0.09, 0.16), (-0.09, 0.16), (-0.09, -0.16), (0.09, -0.16)]), (0.3, [(0.075, 0.11), (-0.075, 0.11), (-0.075, -0.11), (0.075, -0.11)]), (0.55, [(0.06, 0.06), (-0.06, 0.06), (-0.06, -0.06), (0.06, -0.06)])], segs=8)
+buttress_r = stone(_buttress | scale(1, 1, 0.7) | move(0.6, 0, 0))
+buttress_l = stone(_buttress | move(-0.57, 0, 0))
+_drum = cyl(0.075, 0.12, segs=10)
+column = _drum | move(0.42, -0.5, 0.06) | add(_drum | move(0.42, -0.5, 0.175) | rot(0, 0, 0)) | add(_drum | rot(90, 0, 55) | move(0.12, -0.45, 0.07)) | mat("stone_light", color=(0.86, 0.82, 0.74))
+stump = _drum | scale(1, 1, 0.8) | move(-0.42, -0.5, 0.045) | mat("stone_light", color=(0.86, 0.82, 0.74))
+_block = box(0.15, 0.1, 0.09)
+blocks = stone(_block | rot(8, 0, 25) | move(-0.2, -0.3, 0.04) | add(_block | rot(0, 14, -40) | move(0.72, -0.28, 0.04)) | add(_block | scale(0.7, 0.8, 0.8) | rot(10, 5, 70) | move(-0.02, 0.28, 0.03)) | add(_block | rot(0, 0, 10) | move(-0.72, 0.2, 0.04)))
+_ivy = box(0.16, 0.07, 0.2) | subsurf(levels=1) | flat()
+ivy = _ivy | move(-0.42, -0.07, 0.36) | add(_ivy | scale(1.2, 1, 0.8) | move(-0.5, -0.08, 0.16)) | add(_ivy | scale(0.7, 0.9, 0.7) | move(-0.34, -0.065, 0.56)) | add(_ivy | scale(0.9, 1, 0.7) | move(0.5, 0.07, 0.3)) | mat("leaf", color=(0.36, 0.55, 0.30)) | flat()

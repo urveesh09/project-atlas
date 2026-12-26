@@ -1,0 +1,22 @@
+# A white garden wall with a round gate, under a wave of roof tiles (eastern).
+def crest(x) = 0.6 + 0.07 * cos(x * 4.2)
+_outer = [(-0.95, 0), (0.95, 0), (0.95, crest(0.95)), (0.76, crest(0.76)), (0.57, crest(0.57)), (0.38, crest(0.38)), (0.19, crest(0.19)), (0, crest(0)), (-0.19, crest(0.19)), (-0.38, crest(0.38)), (-0.57, crest(0.57)), (-0.76, crest(0.76)), (-0.95, crest(0.95))]
+def hoop(r, n) = [(r * cos(2 * pi * i / n + pi / n), 0.31 + r * sin(2 * pi * i / n + pi / n)) for i in range(n)]
+def up(m) = m | rot(90, 0, 0)
+wall = up(extrude2d(_outer, -0.05, 0.05, holes=[hoop(0.27, 20)])) | mat("plaster", color=(0.95, 0.93, 0.87))
+rim = up(extrude2d(hoop(0.3, 20), -0.062, 0.062, holes=[hoop(0.262, 20)])) | mat("stone", color=(0.62, 0.60, 0.55))
+_ys = [(0 - 0.98 + 0.14 * i, 0, crest(0.98 - 0.14 * i) + 0.005) for i in range(15)]
+coping = sweep([(-0.12, -0.015), (0.12, -0.015), (0.12, 0.004), (0.02, 0.06), (0.02, 0.085), (-0.02, 0.085), (-0.02, 0.06), (-0.12, 0.004)], [(0 - 0.98 + 0.14 * i, 0, crest(0.98 - 0.14 * i) + 0.005) for i in range(15)]) | mat("tile_dark", color=(0.27, 0.31, 0.33))
+foot = box(1.94, 0.15, 0.045, z0=0) | cut(box(0.36, 0.3, 0.2, at=(0, 0, 0.1))) | mat("stone", color=(0.62, 0.60, 0.55))
+sill = box(0.4, 0.2, 0.05, z0=0) | mat("stone_light", color=(0.88, 0.85, 0.78))
+_frame = up(extrude2d([(0.13 * cos(pi * i / 4), 0.13 * sin(pi * i / 4)) for i in range(8)], -0.056, 0.056)) | rot(0, 0, 0)
+window_r = _frame | move(0.66, 0, 0.32) | mat("glass_dark", color=(0.25, 0.30, 0.33))
+window_l = _frame | move(-0.66, 0, 0.32) | mat("glass_dark", color=(0.25, 0.30, 0.33))
+_bar = box(0.25, 0.126, 0.012) | add(box(0.012, 0.126, 0.25)) | add(box(0.2, 0.126, 0.012) | rot(0, 45, 0)) | add(box(0.2, 0.126, 0.012) | rot(0, -45, 0))
+bars = _bar | move(0.66, 0, 0.32) | add(_bar | move(-0.66, 0, 0.32)) | mat("stone_light", color=(0.88, 0.85, 0.78))
+_rock = box(0.16, 0.12, 0.2) | subsurf(levels=1) | deform("twist", axis=z, angle=50) | decimate(faces=60) | flat()
+rocks = _rock | move(0.62, -0.2, 0.07) | add(_rock | scale(0.7, 0.8, 0.6) | rot(0, 0, 70) | move(0.74, -0.24, 0.04)) | mat("stone", color=(0.62, 0.60, 0.55)) | flat()
+_cane = box(0.014, 0.014, 0.74, z0=0)
+bamboo = _cane | rot(4, 3, 0) | move(-0.6, -0.17, 0) | add(_cane | rot(2, -7, 0) | move(-0.7, -0.2, 0)) | add(_cane | rot(7, 6, 0) | scale(1, 1, 0.8) | move(-0.52, -0.22, 0)) | mat("bamboo", color=(0.55, 0.66, 0.34))
+_leaf = loft([(0, [(-0.006, -0.004), (0.006, -0.004), (0, 0.006)]), (0.05, [(-0.024, -0.004), (0.024, -0.004), (0, 0.008)]), (0.15, [(-0.002, -0.001), (0.002, -0.001), (0, 0.002)])], segs=8) | decimate(faces=10) | mat("leaf", color=(0.36, 0.56, 0.29))
+leaves = inst(_leaf, at=[(-0.62 + 0.13 * cos(i * 2.4) * (0.4 + i / 26), -0.2 + 0.06 * sin(i * 2.4), 0.3 + 0.45 * i / 25) for i in range(26)], rot=[(60 + 25 * sin(i * 1.7), 0, i * 137) for i in range(26)])

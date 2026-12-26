@@ -8,6 +8,7 @@ how a new build is published. [Demo deployment](../release/release-process.md#de
 ATLAS builds its city models in TypeScript at runtime with Three.js. The building
 catalog, shared mesh builders, and shaders are the source files for visual changes.
 The models are drawn with a small sculpting kit ([ADR-110](../adr/ADR-110-city-models-round-4.md)).
+Landmarks are modelled in Sculta ahead of time ([ADR-111](../adr/ADR-111-sculpted-landmarks.md)).
 For setup and other parts of the software, see [Start here](../START_HERE.md).
 
 ## Building catalog
@@ -76,6 +77,18 @@ Theme key `western`. [Example view](../images/city-models-western.png)
 
 Low pool uses `cottage` and `turret`.
 
+### Landmarks
+
+Landmarks stand in parks, on open paving and beside gates. They carry no data.
+Views: [modern](../images/city-landmarks-modern.png),
+[eastern](../images/city-landmarks-eastern.png), [western](../images/city-landmarks-western.png)
+
+| Style | Largest park | Other parks | Plaza gardens | Gates |
+|---|---|---|---|---|
+| Modern | `ferris-wheel` (turns) | `glasshouse`, `fountain`, `sculpture`, `cafe` | `fountain`, `cafe`, `sculpture` | none |
+| Eastern | `dragon-pillar` | `bell-pavilion`, `moon-gate`, `incense-burner` | `incense-burner`, `bell-pavilion` | a pair of `guardian-lion` |
+| Western | `dragon-roost` | `windmill` (turns), `fountain`, `ruin`, `well` | `market-stall`, `fountain`, `well` | none |
+
 ## Where to change each part
 
 | What to change | Where to start |
@@ -94,6 +107,8 @@ Low pool uses `cottage` and `turret`.
 | Road marks, traffic, park paths, pools and boats | `streets`, `boats` and `openLand` in [architecture.ts](../../apps/web/src/city/architecture.ts) fill `Decor.roadMarks`, `traffic`, `boats`, `paths` and `pools`; `MAX_TRAFFIC` caps moving cars and `BOAT_PAINTS` colours sails. `boatGeometry` in [props.ts](../../apps/web/src/city/props.ts) models each style's `boat` (sloop, junk or cog). `circuitMaterial` and `roadMarkMaterial` in [living.ts](../../apps/web/src/city/living.ts) draw them. Window reveals, blinds, mullions, frames and sills are the `atlasBoxed` block of `facadeMaterial`. [Decision record](../adr/ADR-102-streets-traffic-and-glazing.md) |
 | Car models | `scripts/vehicle-models/convert.py` rebuilds Kenney Car Kit models into [vehicle-models.ts](../../apps/web/src/city/vehicle-models.ts); `vehicleGeometry(grounded, kind)` and `withPaintMask` in [architecture.ts](../../apps/web/src/city/architecture.ts) draw them, and `byVehicleKind` in [renderer.ts](../../apps/web/src/city/renderer.ts) splits cars across the models. [Decision record](../adr/ADR-107-menus-tooltips-cars-surfaces.md) |
 | Baked paving, asphalt and roof tiles | `bake.py --set surfaces` in [scripts/facade-textures](../../scripts/facade-textures/README.md) makes `surface-detail.jpg`; `SURFACE` and `SURFACE_TILE` in [walls.ts](../../apps/web/src/city/walls.ts) name the layers and their scale; `withPaving`, `withCover` and `withTiles` in [shading.ts](../../apps/web/src/city/shading.ts) sample them. [Decision record](../adr/ADR-107-menus-tooltips-cars-surfaces.md) |
+| Landmarks | [scripts/city-models](../../scripts/city-models/README.md) holds the models and builds them into `city/landmarks/`; [landmarks.ts](../../apps/web/src/city/landmarks.ts) loads them and turns the moving parts. `landmarks` in [themes.ts](../../apps/web/src/city/themes.ts) says which stand where. `parkLandmarks` and `plazas` in [architecture.ts](../../apps/web/src/city/architecture.ts) place them; `GROW`, `MAX_LANDMARK_HEIGHT`, `MAX_PARK_LANDMARKS` and `MAX_PLAZA_LANDMARKS` set their size and number. [Decision record](../adr/ADR-111-sculpted-landmarks.md) |
+| Which trees and landmarks a view draws | [scatter.ts](../../apps/web/src/city/scatter.ts) picks those on screen, and draws the near ones in full and the others light. `CLOSE_SCALE` in [renderer.ts](../../apps/web/src/city/renderer.ts) is the size on screen from which one counts as near. `treeGeometry(kind, light)` builds both forms of a tree; keep them to one outline. |
 | Parks and parked cars on open ground | `openLand` in [architecture.ts](../../apps/web/src/city/architecture.ts) turns the free land of the repository block into park parcels and places kerbside cars. `STREET`, `PARCEL`, `MAX_PARK_TREES` and `MAX_VEHICLES` set street width, parcel size and the caps. Car paints are `vehicles` in [themes.ts](../../apps/web/src/city/themes.ts) (`null` for a style without cars), the car mesh is `vehicleGeometry`, and `VEHICLE_SCALE` in [renderer.ts](../../apps/web/src/city/renderer.ts) is the zoom from which cars draw. [Decision record](../adr/ADR-101-city-realism-pass.md) |
 | Trees and lamps | The `trees` and `lamp` settings in [themes.ts](../../apps/web/src/city/themes.ts), plus `treeGeometry` and `cityDecor` in [architecture.ts](../../apps/web/src/city/architecture.ts) and `lampGeometry` in [props.ts](../../apps/web/src/city/props.ts). `TREE_KEEP` sets the share of planting places that keep a tree, and each `Tree` has a `rotation` and `stretch`. Tree foliage carries `atlasPaint`, so the species tint (`withPaintMask` on `foliageMaterial` in [living.ts](../../apps/web/src/city/living.ts)) leaves bark brown; `foliageMaterial` also wraps the light and turns the wind into each tree's frame ([ADR-107](../adr/ADR-107-menus-tooltips-cars-surfaces.md)). Modern uses plane, round and conifer trees with `street` lamps. Eastern uses pine, blossom, willow and round trees with `lantern` lamps. Western uses oak, cypress and conifer with `iron` lamps. |
 | Town walls, gates, corner towers, bridges and lotus ponds | `walls` and `ponds` in [themes.ts](../../apps/web/src/city/themes.ts). `cityDecor` in [architecture.ts](../../apps/web/src/city/architecture.ts) places the objects. `townWallGeometry`, `merlonGeometry`, `cornerGeometry`, `gateGeometry`, `bridgeGeometry` and `lotusGeometry` build them in [props.ts](../../apps/web/src/city/props.ts). `withRibs` in [shading.ts](../../apps/web/src/city/shading.ts) draws the glazed ribs on an eastern coping. Wall and pond batches are in [renderer.ts](../../apps/web/src/city/renderer.ts). |

@@ -41,6 +41,28 @@ Agents: read [AGENTS.md](../AGENTS.md).
   and the hosted gates failed on PR #77 for reasons outside that PR. The scan policy is
   unchanged. The CI image and hosted checks on the PR head are the acceptance evidence.
 
+### Sculpted landmarks (2026-12-24)
+
+- [ADR-111](adr/ADR-111-sculpted-landmarks.md), 2026-12-24: 15 landmarks modelled in Sculta, a
+  build tool that never ships, stand in parks, in new gardens on open paving and at gates.
+  - The Ferris wheel and the windmills turn.
+  - Trees and landmarks off screen are not drawn; distant ones draw light models.
+  - Closing the 3D city frees its memory. Each change of view, style or detail used to keep
+    about 17 MB.
+  - `bench-city.mjs` runs again; ADR-106 had broken its dropdown steps.
+  - Heights, lens colours, roof meanings and the artifact are unchanged. No analyzer, schema or
+    baseline change.
+
+  Evidence (2026-12-24, Windows, Node 24.22.1):
+  - `pnpm verify` with browser tests: 100 files, 1154 tests passed, 95 skipped;
+  - viewer journeys 65/65 in Chromium, Firefox and WebKit;
+  - demo-site check clean;
+  - on a GT 730, median GPU time per frame is 3 to 9 % lower than in round 4, in all 18 views;
+  - `bench-city.mjs` with two runs: 10,000 files pass. 300 and 3,000 files hold the frame,
+    draw-call, search and selection limits but fail the exact count of one worker, and 3,000
+    also misses the 3-second first frame (4.85 s; 4.72 s before) and the 8 MiB heap growth
+    (13.9 MiB; 419.9 before).
+
 ### City models, round 4 (2026-12-24)
 
 - [ADR-110](adr/ADR-110-city-models-round-4.md), 2026-12-24: every building part, role roof,

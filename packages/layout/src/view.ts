@@ -84,6 +84,8 @@ export interface CityData {
    * open land between districts must keep clear of them even while they are empty.
    */
   rootPlots: Rect[];
+  /** Every plot in the layout, in every frame: ground that decoration must leave free. */
+  plots: Rect[];
   districts: {
     id: string;
     rect: Rect;
@@ -184,6 +186,7 @@ export function prepareCity(graph: GraphSnapshot, layout: LayoutArtifact, option
     plotCount: layout.plots.length,
     buildings,
     rootPlots: layout.plots.filter((p) => p.districtId === rootDistrict).map((p) => p.rect),
+    plots: layout.plots.map((p) => p.rect),
     districts,
     terminals:
       terminals.length <= 50

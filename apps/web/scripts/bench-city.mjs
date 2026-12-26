@@ -30,6 +30,14 @@ const out = path.join(root, 'docs/benchmarks'),
   images = path.join(root, 'docs/images');
 mkdirSync(out, { recursive: true });
 mkdirSync(images, { recursive: true });
+/** Pick from one of the viewer's dropdowns, which are menus and not native selects (ADR-106). */
+async function choose(page, label, value) {
+  await page.getByLabel(label, { exact: true }).click();
+  const option = page.locator(`[role="option"][data-value="${value}"]`);
+  await option.evaluate((element) => element.scrollIntoView({ block: 'nearest' }));
+  await option.click();
+  await page.locator('.select-content').waitFor({ state: 'detached' });
+}
 const p95 = (a) => [...a].sort((a, b) => a - b)[Math.ceil(a.length * 0.95) - 1];
 const summary = (a) => ({
   samples: a.length,
@@ -337,7 +345,7 @@ try {
         afterChunkLoads.push(opened.afterChunksMs);
         if (run === 0) {
           for (const lens of ['structure', 'complexity', 'fan-in']) {
-            await page.getByLabel('Lens', { exact: true }).selectOption(lens);
+            await choose(page, 'Lens', lens);
             await page.waitForFunction((lens) => window.__atlasCity.stats().lens === lens, lens);
             await page.locator('.city').screenshot({ path: path.join(images, `phase3-${total}-${lens}.png`) });
           }
@@ -345,7 +353,7 @@ try {
             const downloads = [], capture = (d) => downloads.push(d); page.on('download', capture);
             try {
               // Exports live in the Share menu; the PNG carries its provenance inside (ADR-047).
-              await page.locator('.city-share summary').click();
+              await page.locator('.city-share .city-menu-trigger').click();
               await page.getByRole('button', { name: 'Export PNG', exact: true }).click();
               await page.waitForFunction(() => document.querySelector('.city-message')?.textContent.includes('Exported PNG'));
               await page.getByRole('button', { name: 'Export metadata', exact: true }).click();
@@ -390,9 +398,9 @@ try {
       await cdp.send('HeapProfiler.collectGarbage');
       const heapBefore = (await page.evaluate(() => window.__atlasCity.stats())).heapBytes;
       for (let cycle = 0; cycle < 20; cycle++) {
-        await page.getByLabel('View', { exact: true }).selectOption('map');
+        await choose(page, 'View', 'map');
         await page.waitForFunction(() => !window.__atlasCity);
-        await page.getByLabel('View', { exact: true }).selectOption('3d');
+        await choose(page, 'View', '3d');
         await page.waitForFunction(() => window.__atlasCity?.stats().drawCalls > 0);
       }
       await cdp.send('HeapProfiler.collectGarbage');
@@ -502,7 +510,7 @@ try {
           await fp.waitForSelector('[role="option"][aria-selected="true"]');
           await fp.keyboard.press('Enter');
           await fp.waitForSelector('#inspector-title');
-          await fp.getByLabel('View', { exact: true }).selectOption('map');
+          await choose(fp, 'View', 'map');
           await fp.waitForSelector('[data-city-renderer="map"]');
           const failures = (
             await new AxeBuilder({ page: fp }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
